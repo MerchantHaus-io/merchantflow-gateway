@@ -1,6 +1,7 @@
 import {
   Activity,
   BadgeDollarSign,
+  Ban,
   Banknote,
 
   BarChart3,
@@ -92,6 +93,7 @@ export const NAV_GROUPS: NavGroup[] = [
       { title: "Quotes & Contracts", mobileTitle: "Quotes", url: "/quotes-contracts", icon: FileSignature, description: "Quote & signature status across every opportunity" },
       { title: "Tasks", url: "/tasks", icon: ListChecks, description: "Manage your tasks" },
       { title: "Outreach Sequences", mobileTitle: "Sequences", url: "/outreach", icon: Send, description: "12-touch sequences, task queue & AI drafts" },
+      { title: "Suppression List", mobileTitle: "Suppressions", url: "/outreach/suppressions", icon: Ban, description: "Addresses outreach will never email again" },
       { title: "Web Submissions", mobileTitle: "Web Subs", url: "/admin/web-submissions", icon: Globe, description: "Incoming merchant applications" },
     ],
   },

@@ -18,8 +18,7 @@ import { useUserRole } from "@/hooks/useUserRole";
 import { useOwnProfile } from "@/hooks/useOwnProfile";
 import { supabase } from "@/integrations/supabase/client";
 import { EMAIL_TO_USER } from "@/types/opportunity";
-import { activeGroupFor, groupsForSurface, type NavItem } from "@/config/navigation";
-import { isPathWithin } from "@/lib/routeMatch";
+import { activeGroupFor, activeItemFor, groupsForSurface, type NavItem } from "@/config/navigation";
 import { openExternal } from "@/lib/openExternal";
 import { cn } from "@/lib/utils";
 
@@ -224,7 +223,8 @@ export function IconRailSidebar() {
                   // child that stringifies the function body into the class
                   // attribute, so every class in it was silently dropped and
                   // the active row never painted at all.
-                  const subActive = !sub.external && isPathWithin(location.pathname, sub.url);
+                  // Most specific item only, so /outreach/suppressions does not also light /outreach.
+                  const subActive = !sub.external && activeItemFor(location.pathname)?.url === sub.url;
 
                   return (
                     <DropdownMenuItem
