@@ -21,6 +21,20 @@ function timingSafeEqual(a: string, b: string): boolean {
 }
 
 /**
+ * True when the request's bearer token is exactly the project's service-role
+ * key (constant-time). Lets a handler that already passed requireAuth() tell a
+ * trusted internal caller (cron, another edge function) from a signed-in user,
+ * so it can apply user-only checks such as tenant scoping.
+ */
+export function isServiceRoleRequest(req: Request): boolean {
+  const authHeader = req.headers.get("Authorization");
+  if (!authHeader?.startsWith("Bearer ")) return false;
+  const token = authHeader.replace("Bearer ", "").trim();
+  const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
+  return !!serviceRoleKey && timingSafeEqual(token, serviceRoleKey);
+}
+
+/**
  * Require either an authenticated Supabase user JWT OR the project's
  * service-role key in the Authorization header. Returns null when authorized,
  * or a Response (401) to short-circuit the handler.
