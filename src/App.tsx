@@ -64,6 +64,7 @@ const Administration = lazy(() => import("./pages/Administration"));
 const Observability = lazy(() => import("./pages/Observability"));
 const Outreach = lazy(() => import("./pages/Outreach"));
 const OutreachDetail = lazy(() => import("./pages/OutreachDetail"));
+const OutreachSuppressions = lazy(() => import("./pages/OutreachSuppressions"));
 const NetlifyHub = lazy(() => import("./pages/NetlifyHub"));
 const NMIBoarding = lazy(() => import("./pages/NMIBoarding"));
 const KurvDashboard = lazy(() => import("./pages/KurvDashboard"));
@@ -255,6 +256,7 @@ const App = () => (
                   <Route path="/tools/kurv" element={<KurvDashboard />} />
                   <Route path="/supported-processors" element={<SupportedProcessors />} />
                   <Route path="/outreach" element={<Outreach />} />
+                  <Route path="/outreach/suppressions" element={<OutreachSuppressions />} />
                   <Route path="/outreach/:id" element={<OutreachDetail />} />
                   {/* /leads is the renamed home for Accounts — /accounts stays as an alias for bookmarks */}
                   <Route path="/leads" element={<Accounts />} />

@@ -24,10 +24,10 @@ import { useAcceptedQuotesCount } from "@/hooks/useAcceptedQuotesCount";
 import { useHistoryDismiss } from "@/hooks/useHistoryDismiss";
 import { openExternal } from "@/lib/openExternal";
 import { getRecentPages } from "@/lib/recentPages";
-import { isPathWithin } from "@/lib/routeMatch";
 import {
   ALL_NAV_ITEMS,
   MOBILE_PRIMARY,
+  activeItemFor,
   groupsForSurface,
   type NavItem,
 } from "@/config/navigation";
@@ -41,8 +41,9 @@ import { cn } from "@/lib/utils";
  * Notifications entry desktop didn't have.
  */
 
+// Most specific item only, so /outreach/suppressions does not also light /outreach.
 const isItemActive = (pathname: string, item: NavItem) =>
-  item.url === "/" ? pathname === "/" : isPathWithin(pathname, item.url);
+  item.url === "/" ? pathname === "/" : activeItemFor(pathname)?.url === item.url;
 
 function NavBadge({ count, label }: { count: number; label: string }) {
   return (

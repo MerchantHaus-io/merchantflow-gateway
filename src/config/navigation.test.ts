@@ -130,6 +130,10 @@ describe("activeItemFor", () => {
   it("prefers the deepest matching item", () => {
     expect(activeItemFor("/reports/transactions")?.title).toBe("Transactions");
   });
+  it("gives /outreach/suppressions to the suppression list, not the sequences entry", () => {
+    expect(activeItemFor("/outreach/suppressions")?.url).toBe("/outreach/suppressions");
+    expect(activeItemFor("/outreach/3f1c")?.url).toBe("/outreach");
+  });
 });
 
 describe("groupsForSurface", () => {
