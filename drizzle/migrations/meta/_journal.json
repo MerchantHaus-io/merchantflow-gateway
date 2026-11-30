@@ -71,6 +71,20 @@
       "when": 1796035000000,
       "tag": "0009_outreach_meeting_booked_stops_cadence",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1796100000000,
+      "tag": "0010_user_roles_table_grants",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1796100060000,
+      "tag": "0011_suppression_stops_live_cadences",
+      "breakpoints": true
     }
   ]
 }
