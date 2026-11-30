@@ -26,16 +26,19 @@ export type ThreadTouchFields = {
   provider_thread_id?: string | null;
 };
 
-const SKIP_HINT = 'Add a reason and Skip this touch below.';
+const SKIP_HINT_ACTIVE = 'Add a reason and Skip this touch below.';
+// Skip only renders while the enrolment is active, so a paused cadence must be resumed first.
+const RESUME_SKIP_HINT = 'Resume the cadence, then add a reason and Skip this touch.';
 
 /**
  * Why a threaded email touch (touch.thread_touch set, e.g. 5 replies to 2) cannot be
  * sent, or null when it can. Mirrors outreach-execute: the parent must exist and carry
  * both provider_message_id and provider_thread_id. A `sending:` claim is not a message id.
  */
-export function threadParentIssue(touch: ThreadTouchFields | null | undefined, touches: ThreadTouchFields[]): string | null {
+export function threadParentIssue(touch: ThreadTouchFields | null | undefined, touches: ThreadTouchFields[], enrollmentStatus = 'active'): string | null {
   if (!touch?.thread_touch) return null;
   const n = touch.thread_touch;
+  const SKIP_HINT = enrollmentStatus === 'active' ? SKIP_HINT_ACTIVE : RESUME_SKIP_HINT;
   const parent = touches.find(t => t.touch_number === n);
   if (!parent) return `Touch ${n} is missing, so there is no thread to reply in. ${SKIP_HINT}`;
   if (parent.status === 'skipped') return `Touch ${n} was skipped, so there is no thread to reply in. ${SKIP_HINT}`;
@@ -164,9 +167,20 @@ export function outcomeIssue(touchNumber: number, option: OutcomeOption, reply: 
   return manualOutcomeIssue(touchNumber, option.value, reply);
 }
 
-/** Notes sent with `complete`. LinkedIn notes lead with the chosen label so intent survives in the timeline. */
+/** outreach-execute's `text` schema: z.string().max(5000). */
+export const NOTES_MAX = 5000;
+
+/** Characters outcomeNotes() adds in front of the rep's notes ("LinkedIn: <label>\n"); 0 for calls. */
+export function outcomeNotesPrefixLength(channel: string | null | undefined, option: OutcomeOption): number {
+  return channel === 'linkedin' ? `LinkedIn: ${option.label}\n`.length : 0;
+}
+
+/**
+ * Notes sent with `complete`. LinkedIn notes lead with the chosen label so intent survives in
+ * the timeline. The result never exceeds NOTES_MAX: the rep's notes are trimmed to fit.
+ */
 export function outcomeNotes(channel: string | null | undefined, option: OutcomeOption, notes: string): string {
-  if (channel !== 'linkedin') return notes;
+  if (channel !== 'linkedin') return notes.slice(0, NOTES_MAX);
   const prefix = `LinkedIn: ${option.label}`;
-  return notes.trim() ? `${prefix}\n${notes}` : prefix;
+  return notes.trim() ? `${prefix}\n${notes}`.slice(0, NOTES_MAX) : prefix;
 }

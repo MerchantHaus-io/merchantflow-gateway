@@ -26,7 +26,8 @@ import { Link } from 'react-router-dom';
 import { Mail, Phone, Linkedin, Upload, UserPlus, Search, RefreshCw, ArrowRight, Pause, Play, Check, SkipForward, CalendarClock, Sparkles, ExternalLink, Send, Square, AlertCircle } from 'lucide-react';
 import { guessMapping, previewCsv, readCsv, nextTouch, ctDate, ctInputToUtc, emailIssue, type CsvField } from '@/lib/outreachCadence';
 import { toast } from 'sonner';
-import { capeDate, capeDates, defaultOutcomeId, findOutcomeOption, formatSendWindow, inSendWindow, isWeekday, nextSendWindow, outcomeIssue, outcomeNotes, outcomeOptions, replyReadsAsOptOut, threadParentIssue } from '@/lib/outreachTouchGuards';
+import { AlertDialogOverlay, AlertDialogPortal } from '@/components/ui/alert-dialog';
+import { NOTES_MAX, outcomeNotesPrefixLength, capeDate, capeDates, defaultOutcomeId, findOutcomeOption, formatSendWindow, inSendWindow, isWeekday, nextSendWindow, outcomeIssue, outcomeNotes, outcomeOptions, replyReadsAsOptOut, threadParentIssue } from '@/lib/outreachTouchGuards';
 
 type Contact = Tables<'outreach_contacts'>;
 type Enrollment = Tables<'outreach_enrollments'>;
@@ -275,7 +276,13 @@ function ContactCadence({ enrollment, contact, touches, team, userId, refresh }:
   const linkedinInputRef = useRef<HTMLInputElement>(null);
   // Re-evaluate the send window every minute so Approve & send does not stay enabled past 20:00.
   const [clockMs, setClockMs] = useState(() => Date.now());
-  useEffect(() => { const t = window.setInterval(() => setClockMs(Date.now()), 60_000); return () => window.clearInterval(t); }, []);
+  // Ticks just after each minute boundary, so the button flips at 16:00:00 rather than up to 59s late.
+  useEffect(() => {
+    let timer = 0;
+    const schedule = () => { timer = window.setTimeout(() => { setClockMs(Date.now()); schedule(); }, 60_000 - (Date.now() % 60_000) + 50); };
+    schedule();
+    return () => window.clearTimeout(timer);
+  }, []);
   const capeToday = capeDate(new Date(clockMs));
   // One RPC batch per panel open (and per Cape Town day): today plus the next 14 dates.
   const workingDaysQuery = useQuery({
@@ -298,10 +305,10 @@ function ContactCadence({ enrollment, contact, touches, team, userId, refresh }:
   const isWorkingDay = (d: string) => isWeekday(d) && (workingDaysQuery.data?.[d] ?? true);
   const windowOpen = inSendWindow(new Date(clockMs), isWorkingDay(capeToday));
   const nextWindow = windowOpen ? null : nextSendWindow(new Date(clockMs), isWorkingDay);
-  const threadIssue = touch?.channel === 'email' && touch.status === 'pending' ? threadParentIssue(touch, touches) : null;
+  const threadIssue = touch?.channel === 'email' && touch.status === 'pending' ? threadParentIssue(touch, touches, enrollment.status) : null;
   const outcomeOption = findOutcomeOption(touch?.channel, outcomeId);
   const replyIsOptOut = replyReadsAsOptOut(reply);
-  const linkedinMissing = touch?.channel === 'linkedin' && !enrollment.linkedin_url?.startsWith('https://');
+  const linkedinMissing = touch?.channel === 'linkedin' && touch.status === 'pending' && !enrollment.linkedin_url?.startsWith('https://');
   function focusLinkedinInput() { const el = linkedinInputRef.current; if (!el) return; el.scrollIntoView({ behavior: 'smooth', block: 'center' }); el.focus({ preventScroll: true }); }
   // TODO: switch to PR #151's opt-out helper once it lands, instead of this direct contact update.
   function recordOptOut() {
@@ -346,12 +353,12 @@ function ContactCadence({ enrollment, contact, touches, team, userId, refresh }:
       {touch.channel === 'email' && <p className="text-xs text-muted-foreground">{draft.trim() ? draft.trim().split(/\s+/).length : 0}/89 words{emailIssue(subject, draft) ? ` · ${emailIssue(subject, draft)}` : ''}</p>}
       {touch.channel === 'call' && <div className="flex flex-wrap gap-2 items-center"><Button variant="outline" disabled={!actionable || !due || busy || !contact?.phone} onClick={() => { if (!contact?.phone) return; const mobile = /Android|iPhone|iPad/i.test(navigator.userAgent); window.location.href = mobile ? `openphone://dial?number=${encodeURIComponent(contact.phone)}` : `tel:${contact.phone.replace(/[^+\d]/g, '')}`; toast.info('Select Quo as your calling app; record the outcome after the call'); }}><Phone className="h-4 w-4" />Open Quo call</Button><span className="text-xs text-muted-foreground">{contact?.phone || 'No phone number'}</span></div>}
       {touch.channel === 'linkedin' && enrollment.linkedin_url?.startsWith('https://') && <Button asChild variant="outline"><a href={enrollment.linkedin_url} target="_blank" rel="noopener noreferrer"><Linkedin className="h-4 w-4" />Open LinkedIn<ExternalLink className="h-3 w-3" /></a></Button>}
-      {linkedinMissing && <div role="status" className="flex flex-wrap items-center gap-2 rounded-md border border-border p-3 text-sm"><AlertCircle className="h-4 w-4 shrink-0 text-muted-foreground" /><p className="min-w-[12rem] flex-1 break-words">No LinkedIn profile saved for this contact. Add it under Company research, then Save.</p><Button size="sm" variant="outline" onClick={focusLinkedinInput}><Linkedin className="h-4 w-4" />Add LinkedIn profile</Button></div>}
-      <Label htmlFor={`${uid}-touch-notes`}>Notes / outcome</Label><Textarea id={`${uid}-touch-notes`} rows={2} value={notes} onChange={e => setNotes(e.target.value)} />
-      {touch.channel !== 'email' && <><Select value={outcomeOption.id} onValueChange={setOutcomeId}><SelectTrigger aria-label="Touch outcome"><SelectValue /></SelectTrigger><SelectContent>{outcomeOptions(touch.channel).map(o => <SelectItem key={o.id} value={o.id} disabled={touch.touch_number === 6 && o.value === 'voicemail'}>{o.label}</SelectItem>)}</SelectContent></Select><Input aria-label="Provider call reference" placeholder="Quo call reference (optional)" value={providerRef} onChange={e => setProviderRef(e.target.value)} /></>}
+      {linkedinMissing && <div role="status" className="flex flex-wrap items-center gap-2 rounded-md border border-border p-3 text-sm"><AlertCircle className="h-4 w-4 shrink-0 text-muted-foreground" /><p className="min-w-[12rem] flex-1 break-words">No LinkedIn profile saved for this contact. Add it under Company research, then Save company links.</p><Button size="sm" variant="outline" onClick={focusLinkedinInput}><Linkedin className="h-4 w-4" />Add LinkedIn profile</Button></div>}
+      <Label htmlFor={`${uid}-touch-notes`}>Notes / outcome</Label><Textarea id={`${uid}-touch-notes`} rows={2} value={notes} maxLength={NOTES_MAX - (touch.channel === 'email' ? 0 : outcomeNotesPrefixLength(touch.channel, outcomeOption))} onChange={e => setNotes(e.target.value)} />
+      {touch.channel !== 'email' && <><Select value={outcomeOption.id} onValueChange={setOutcomeId}><SelectTrigger aria-label="Touch outcome"><SelectValue /></SelectTrigger><SelectContent className="z-[70]">{outcomeOptions(touch.channel).map(o => <SelectItem key={o.id} value={o.id} disabled={touch.touch_number === 6 && o.value === 'voicemail'}>{o.label}</SelectItem>)}</SelectContent></Select><Input aria-label="Provider call reference" placeholder="Quo call reference (optional)" value={providerRef} onChange={e => setProviderRef(e.target.value)} /></>}
       <Label htmlFor={`${uid}-touch-reply`}>Reply · exact words</Label><Textarea id={`${uid}-touch-reply`} rows={2} value={reply} onChange={e => setReply(e.target.value)} />
       {replyIsOptOut && <p role="status" className="text-xs text-destructive break-words">This reads as an opt-out. Recording it stops the cadence and suppresses the address; it will not become a warm handoff.</p>}
-      <div className="flex flex-wrap gap-2"><Button variant="outline" disabled={busy || !reply.trim() || !['active', 'paused'].includes(enrollment.status)} onClick={() => { if (replyIsOptOut) { setOptOutConfirm(true); return; } void task(async () => { const { error } = await supabase.from('outreach_contacts').update({ status: 'replied', reply_snippet: reply, replied_at: new Date().toISOString() }).eq('id', enrollment.contact_id); if (error) throw error; }, 'Reply recorded; remaining outreach stopped'); }}>Record reply & stop</Button><Button variant="outline" disabled={busy || touch.status !== 'pending'} onClick={() => task(() => updateTouch({ subject, draft_text: draft, notes }), 'Draft saved')}><Check className="h-4 w-4" />Save draft</Button>
+      <div className="flex flex-wrap gap-2"><Button variant="outline" disabled={busy || !reply.trim() || !['active', 'paused'].includes(enrollment.status)} onClick={() => { if (replyIsOptOut) { setOptOutConfirm(true); return; } void task(async () => { const { data, error } = await supabase.from('outreach_contacts').update({ status: 'replied', reply_snippet: reply, replied_at: new Date().toISOString() }).eq('id', enrollment.contact_id).select('id'); if (error) throw error; if (!data?.length) throw new Error('Reply was not saved: this contact could not be updated'); }, 'Reply recorded; remaining outreach stopped'); }}>Record reply & stop</Button><Button variant="outline" disabled={busy || touch.status !== 'pending'} onClick={() => task(() => updateTouch({ subject, draft_text: draft, notes }), 'Draft saved')}><Check className="h-4 w-4" />Save draft</Button>
         {touch.channel === 'email' ? <Button disabled={busy || !actionable || !due || !!emailIssue(subject, draft) || !!threadIssue || !windowOpen} onClick={() => task(async () => { const result = await execute({ action: 'send', enrollment_id: enrollment.id, touch_id: touch.id, subject, draft_text: draft }); if (result.replied) throw new Error(result.message); }, 'Email sent from the assigned person')}><Send className="h-4 w-4" />Approve & send</Button> : <Button disabled={busy || !actionable || !due || !!outcomeIssue(touch.touch_number, outcomeOption, reply)} onClick={() => task(() => execute({ action: 'complete', enrollment_id: enrollment.id, touch_id: touch.id, outcome: outcomeOption.value, notes: outcomeNotes(touch.channel, outcomeOption, notes), reply, provider_ref: providerRef }), 'Outcome saved')}><Check className="h-4 w-4" />Log completed touch</Button>}
       </div>
       {touch.channel === 'email' && touch.status === 'pending' && (threadIssue || !windowOpen) && <div className="space-y-1 text-xs text-muted-foreground">
@@ -369,7 +376,11 @@ function ContactCadence({ enrollment, contact, touches, team, userId, refresh }:
           await createDealFromOutreach(supabase as unknown as ConvertClient, contact, campaign?.name || 'Outreach sequence');
         }, `${contact.company || contact.email} added to the pipeline`)}><ArrowRight className="h-4 w-4" />Create deal</Button></div>}
     <div className="border-t border-border pt-4 space-y-3"><h3 className="text-sm font-semibold">Activity</h3><ActivityTimeline enrollment={enrollment} contact={contact} touches={touches} names={names} /></div>
-    <AlertDialog open={optOutConfirm} onOpenChange={setOptOutConfirm}>{/* z-[70]: the contact Sheet sits at z-[60] */}<AlertDialogContent className="z-[70] max-h-[90dvh] overflow-y-auto"><AlertDialogHeader><AlertDialogTitle>Record an opt-out?</AlertDialogTitle><AlertDialogDescription asChild><div className="space-y-2 text-sm text-muted-foreground">
+    <AlertDialog open={optOutConfirm} onOpenChange={setOptOutConfirm}>
+      {/* The contact Sheet sits at z-[60], above AlertDialogContent's built-in z-50 overlay, so add a
+          second overlay between the Sheet and the dialog (z-[70]) to keep the dialog visibly modal. */}
+      <AlertDialogPortal><AlertDialogOverlay className="z-[65]" /></AlertDialogPortal>
+      <AlertDialogContent className="z-[70] max-h-[90dvh] overflow-y-auto"><AlertDialogHeader><AlertDialogTitle>Record an opt-out?</AlertDialogTitle><AlertDialogDescription asChild><div className="space-y-2 text-sm text-muted-foreground">
       <p className="break-words">The reply reads as a request to stop: “{reply.trim()}”</p>
       <p>Recording it as an opt-out stops the cadence and suppresses this email address from future outreach. It will not become a warm handoff.</p>
     </div></AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel>Cancel</AlertDialogCancel><AlertDialogAction onClick={recordOptOut}>Record opt-out</AlertDialogAction></AlertDialogFooter></AlertDialogContent></AlertDialog>

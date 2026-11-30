@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { manualOutcomeIssue } from '../../supabase/functions/_shared/outreach-policy';
 import {
   CALL_OUTCOME_OPTIONS, LINKEDIN_OUTCOME_OPTIONS, MANUAL_OUTCOMES, capeDate, capeDates, defaultOutcomeId, findOutcomeOption,
-  formatSendWindow, inSendWindow, isWeekday, nextSendWindow, outcomeIssue, outcomeNotes, replyReadsAsOptOut, threadParentIssue,
+  formatSendWindow, inSendWindow, NOTES_MAX, outcomeNotesPrefixLength, isWeekday, nextSendWindow, outcomeIssue, outcomeNotes, replyReadsAsOptOut, threadParentIssue,
   type ThreadTouchFields,
 } from './outreachTouchGuards';
 
@@ -65,6 +65,11 @@ describe('threadParentIssue', () => {
   it('flags a skipped parent and points to Skip', () => {
     const issue = threadParentIssue(touch5, [parent({ status: 'skipped', provider_message_id: null, provider_thread_id: null })]);
     expect(issue).toBe('Touch 2 was skipped, so there is no thread to reply in. Add a reason and Skip this touch below.');
+  });
+  it('tells the rep to resume first when the enrolment is paused (Skip is hidden then)', () => {
+    const issue = threadParentIssue(touch5, [parent({ status: 'skipped' })], 'paused');
+    expect(issue).toBe('Touch 2 was skipped, so there is no thread to reply in. Resume the cadence, then add a reason and Skip this touch.');
+    expect(threadParentIssue(touch5, [parent({ status: 'skipped' })], 'active')).toContain('Skip this touch below');
   });
   it('flags a missing parent', () => { expect(threadParentIssue(touch5, [])).toContain('Touch 2 is missing'); });
   it('flags a completed parent without message or thread id', () => {
@@ -137,5 +142,16 @@ describe('manual outcome options', () => {
     expect(outcomeNotes('linkedin', dm, '')).toBe('LinkedIn: DM sent');
     expect(outcomeNotes('linkedin', dm, 'Asked about POS')).toBe('LinkedIn: DM sent\nAsked about POS');
     expect(outcomeNotes('call', findOutcomeOption('call', 'no_answer'), 'Rang twice')).toBe('Rang twice');
+  });
+  it('keeps prefixed notes within the server 5000-character limit', () => {
+    const dm = findOutcomeOption('linkedin', 'li_not_interested');
+    const prefix = outcomeNotesPrefixLength('linkedin', dm);
+    expect(prefix).toBe('LinkedIn: Not interested (opts out & suppresses)\n'.length);
+    const fits = 'x'.repeat(NOTES_MAX - prefix);
+    expect(outcomeNotes('linkedin', dm, fits)).toHaveLength(NOTES_MAX);
+    expect(outcomeNotes('linkedin', dm, fits).endsWith('x')).toBe(true);
+    expect(outcomeNotes('linkedin', dm, 'x'.repeat(NOTES_MAX))).toHaveLength(NOTES_MAX);
+    expect(outcomeNotes('call', findOutcomeOption('call', 'no_answer'), 'x'.repeat(NOTES_MAX + 10))).toHaveLength(NOTES_MAX);
+    expect(outcomeNotesPrefixLength('call', findOutcomeOption('call', 'no_answer'))).toBe(0);
   });
 });
