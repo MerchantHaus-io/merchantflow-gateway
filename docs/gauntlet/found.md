@@ -151,10 +151,11 @@ treatment that 2D-5 removed from `/scoping` is still present, verbatim, on
 
 ## 24 Nov 2026 — outreach suppressions (drizzle 0006)
 
-**Fixed by drizzle 0008 (PR #148: outreach tables, plus the default ACL for future
-tables) and 0011 (`user_roles`) — pending apply.** After deploy, confirm
-`has_table_privilege('authenticated','public.outreach_touches','TRUNCATE')` (and
-`MAINTAIN`) is false on the five 0008 tables and `user_roles`.
+**Outreach tables fixed by drizzle 0008 (PR #148), live in production — checked 30 Nov
+2026: TRUNCATE is false for anon and authenticated. `user_roles` is fixed by 0011,
+pending apply.** After deploy, confirm
+`has_table_privilege('authenticated','public.user_roles','TRUNCATE')` (and
+`MAINTAIN`) is false.
 **What:** `anon` and `authenticated` hold TRUNCATE (and the rest of the default
 table rights) on `public.outreach_enrollments` in production via the default
 ACLs in `public`. 0001 only GRANTs SELECT/INSERT/UPDATE/DELETE and never
