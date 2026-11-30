@@ -47,6 +47,8 @@ export interface EnrolLeadInput {
   timezone: string;
   form: Pick<LeadForm, "email" | "first_name" | "last_name" | "company" | "phone" | "website">;
   opportunityId: string;
+  /** True when Lead Intake actually sent the intro email; the sequence then skips its own intro (touches 2 and 5). */
+  introSent?: boolean;
 }
 
 export interface EnrolLeadDeps {
@@ -54,6 +56,8 @@ export interface EnrolLeadDeps {
   execute: (body: Record<string, unknown>) => Promise<{ enrollment_id?: string; existing?: boolean }>;
   /** Links the enrolment's outreach contact to the lead's opportunity (never repoints an existing link). Returns the enrolment status. */
   linkOpportunity: (enrollmentId: string, opportunityId: string) => Promise<string>;
+  /** Flags the sequence's intro touches so they are skipped automatically when they come up. */
+  flagIntroTouches: (enrollmentId: string) => Promise<void>;
 }
 
 export function enrolPayload(input: EnrolLeadInput): Record<string, unknown> {
@@ -84,5 +88,7 @@ export async function enrolLeadInSequence(deps: EnrolLeadDeps, input: EnrolLeadI
   const result = await deps.execute(enrolPayload(input));
   if (!result?.enrollment_id) throw new Error("The sequence did not confirm the enrolment");
   const status = await deps.linkOpportunity(result.enrollment_id, input.opportunityId);
+  // Only a fresh enrolment: never rewrite touches of a sequence already under way.
+  if (input.introSent && !result.existing) await deps.flagIntroTouches(result.enrollment_id);
   return { enrollmentId: result.enrollment_id, alreadyEnrolled: !!result.existing, status };
 }

@@ -83,3 +83,24 @@ export function contactMailSearch(email: string, enrolledAt: string | null | und
   if (!/^[^\s@"'<>()]+@[^\s@"'<>()]+$/.test(address) || !Number.isFinite(seconds) || seconds <= 0) return null;
   return `from:${address} after:${seconds} -in:chats`;
 }
+
+/**
+ * Lead Intake already sent this lead an intro from sales@, so the sequence's own
+ * intro (touch 2) and its in-thread bump (touch 5) are flagged at enrolment and
+ * skipped as soon as each becomes the next step (the DB only allows skipping the
+ * next touch in order).
+ */
+export const LEAD_INTAKE_INTRO_FLAG = '[lead-intake-intro]';
+export const LEAD_INTAKE_INTRO_TOUCHES = [2, 5] as const;
+export const LEAD_INTAKE_INTRO_NOTE = `${LEAD_INTAKE_INTRO_FLAG} Intro already sent from Lead Intake (sales@); skipped automatically.`;
+
+/** Ids of the leading run of pending touches flagged to auto-skip, stopping at the first unflagged pending touch. */
+export function flaggedTouchesToSkip(touches: { id: string; touch_number: number; status: string; notes: string | null }[]): string[] {
+  const ids: string[] = [];
+  for (const t of [...touches].sort((a, b) => a.touch_number - b.touch_number)) {
+    if (t.status !== 'pending') continue;
+    if (!(t.notes || '').startsWith(LEAD_INTAKE_INTRO_FLAG)) break;
+    ids.push(t.id);
+  }
+  return ids;
+}

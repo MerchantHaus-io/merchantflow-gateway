@@ -1,6 +1,6 @@
 import { z } from 'npm:zod@3';
 import { outreachSession, enrollmentFor, activeAssignee, OutreachError, json, corsHeaders, type OutreachSession } from '../_shared/outreach-session.ts';
-import { emailIssue, canSend, publicHttps, outreachWindow, manualOutcomeIssue, contactMailSearch } from '../_shared/outreach-policy.ts';
+import { emailIssue, canSend, publicHttps, outreachWindow, manualOutcomeIssue, contactMailSearch, flaggedTouchesToSkip } from '../_shared/outreach-policy.ts';
 import { normalizeImport } from '../_shared/outreach-import.ts';
 import { complianceFooterHtml, listUnsubscribe } from '../_shared/outreach-compliance.ts';
 import { isAddressSuppressed, isUnsubscribeRequest, isUniqueViolation, normalizeOutreachEmail } from '../_shared/outreach-suppression.ts';
@@ -148,6 +148,12 @@ Deno.serve(async req => {
       const outcomeIssue = manualOutcomeIssue(touch.touch_number, body.outcome, body.reply);
       if (outcomeIssue) throw new OutreachError(outcomeIssue);
       const { error } = await s.db.from('outreach_touches').update({ status: 'completed', outcome: body.outcome, notes: body.notes, reply_word_for_word: body.reply || null, provider_message_id: body.provider_ref || null }).eq('id', touch.id).eq('tenant_id', s.tenant); check(error);
+      // Skip any following touches Lead Intake flagged (its intro replaced touches 2/5). Never fail the completion.
+      const { data: remaining } = await s.db.from('outreach_touches').select('id,touch_number,status,notes').eq('enrollment_id', enrollment.id).eq('tenant_id', s.tenant);
+      for (const id of flaggedTouchesToSkip(remaining || [])) {
+        const { error: skipError } = await s.db.from('outreach_touches').update({ status: 'skipped' }).eq('id', id).eq('tenant_id', s.tenant).eq('status', 'pending');
+        if (skipError) { console.error('outreach-execute: auto-skip failed', id, skipError.message); break; }
+      }
       // Log the completed call / LinkedIn touch on the account record, as 'send' does for emails. Never fail the touch.
       if (contact.opportunity_id) {
         const { data: opportunity } = await s.db.from('opportunities').select('account_id').eq('id', contact.opportunity_id).eq('tenant_id', s.tenant).maybeSingle();

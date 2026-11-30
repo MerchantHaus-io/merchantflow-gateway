@@ -19,6 +19,7 @@ import { confirmAutoEmail } from "@/components/EmailSendConfirm";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { SEQUENCE_TIMEZONES, capeTownToday, defaultSequenceStart, enrolLeadInSequence } from "@/lib/leadSequence";
+import { LEAD_INTAKE_INTRO_NOTE, LEAD_INTAKE_INTRO_TOUCHES } from "../../supabase/functions/_shared/outreach-policy";
 
 /** Calls outreach-execute and unwraps its JSON error into a readable message. */
 async function outreachExecute(body: Record<string, unknown>) {
@@ -33,6 +34,13 @@ async function outreachExecute(body: Record<string, unknown>) {
   }
   if (data?.error) throw new Error(data.error);
   return data as { enrollment_id?: string; existing?: boolean };
+}
+
+/** Marks the sequence's intro + bump (touches 2 and 5) to be skipped automatically: Lead Intake already sent the intro. */
+async function flagIntroTouches(enrollmentId: string) {
+  const { error } = await supabase.from("outreach_touches").update({ notes: LEAD_INTAKE_INTRO_NOTE })
+    .eq("enrollment_id", enrollmentId).in("touch_number", [...LEAD_INTAKE_INTRO_TOUCHES]).eq("status", "pending");
+  if (error) throw new Error(error.message);
 }
 
 /** Links the enrolment's outreach contact to the lead's deal (activity logging, "Open deal"). */
@@ -340,8 +348,8 @@ export function LeadIntakeDialog({ open, onOpenChange, onSaved }: LeadIntakeDial
     if (seqEnabled && seqId && opportunityId && user?.id) {
       const sequence = sequences.find(s => s.id === seqId)?.name || "the sequence";
       try {
-        const { alreadyEnrolled, status } = await enrolLeadInSequence({ execute: outreachExecute, linkOpportunity }, {
-          campaignId: seqId, assignedUserId: user.id, startOn: seqStart, timezone: seqTimezone, form, opportunityId,
+        const { alreadyEnrolled, status } = await enrolLeadInSequence({ execute: outreachExecute, linkOpportunity, flagIntroTouches }, {
+          campaignId: seqId, assignedUserId: user.id, startOn: seqStart, timezone: seqTimezone, form, opportunityId, introSent: mode === "send",
         });
         if (!alreadyEnrolled) toast.success(`${email} added to ${sequence}, starting ${seqStart}`);
         else if (status === "active" || status === "paused") toast.info(`${email} is already in ${sequence} (${status})`);
@@ -517,7 +525,7 @@ export function LeadIntakeDialog({ open, onOpenChange, onSaved }: LeadIntakeDial
                   <span id="lead-seq-help" className="block text-xs text-muted-foreground">
                     {sequences.length === 0
                       ? "Create a sequence on Outreach Sequences first."
-                      : "Enrols them in a 12-touch sequence from your own email, assigned to you. Replies to your sequence emails stop it automatically. Replies to this intro email go to sales@ and do not; record those on the contact."}
+                      : "Enrols them in a 12-touch sequence assigned to you. If you send the intro, the sequence skips its own intro email. Any reply to you, including to the intro, stops it."}
                   </span>
                 </span>
               </label>
