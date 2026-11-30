@@ -28,6 +28,22 @@ export function listUnsubscribe(replyAddress: string): string {
   return `<mailto:${address}?subject=unsubscribe>`;
 }
 
+/**
+ * Reply-to list for a shared-mailbox send: the sending rep first (their Gmail is
+ * where the sequence detects replies and opt-outs), then the shared mailbox. The
+ * rep is only included for an internal @merchanthaus.io address.
+ */
+export function repFirstReplyTo(repEmail: string | null | undefined, shared: string): string[] {
+  const rep = (repEmail || '').trim().toLowerCase();
+  const list = /^[^\s@<>]+@merchanthaus\.io$/.test(rep) ? [rep, shared] : [shared];
+  return [...new Set(list.map(a => a.trim().toLowerCase()))];
+}
+
+/** RFC 2369 List-Unsubscribe with one mailto per address, in order. */
+export function listUnsubscribeAll(addresses: string[]): string {
+  return addresses.map(listUnsubscribe).join(', ');
+}
+
 /** Appends the footer inside </body> when present, otherwise at the end. */
 export function withComplianceFooterHtml(html: string): string {
   const footer = complianceFooterHtml();
