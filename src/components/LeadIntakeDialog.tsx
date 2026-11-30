@@ -4,7 +4,7 @@
 // contact + Discovery opportunity) and, if they choose, sends the email from
 // sales@merchanthaus.io.
 
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/contexts/AuthContext";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -16,6 +16,32 @@ import { Badge } from "@/components/ui/badge";
 import { ImagePlus, Loader2, Send, Sparkles, X, AlertTriangle, Save } from "lucide-react";
 import { toast } from "sonner";
 import { confirmAutoEmail } from "@/components/EmailSendConfirm";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { SEQUENCE_TIMEZONES, capeTownToday, defaultSequenceStart, enrolLeadInSequence } from "@/lib/leadSequence";
+
+/** Calls outreach-execute and unwraps its JSON error into a readable message. */
+async function outreachExecute(body: Record<string, unknown>) {
+  const { data, error } = await supabase.functions.invoke("outreach-execute", { body });
+  if (error) {
+    let message = error.message;
+    if ("context" in error && error.context instanceof Response) {
+      const details = await error.context.json().catch(() => ({}));
+      message = details.error || message;
+    }
+    throw new Error(message);
+  }
+  if (data?.error) throw new Error(data.error);
+  return data as { enrollment_id?: string; existing?: boolean };
+}
+
+/** Links the enrolment's outreach contact to the lead's deal (activity logging, "Open deal"). */
+async function linkOpportunity(enrollmentId: string, opportunityId: string) {
+  const { data: enrollment, error } = await supabase.from("outreach_enrollments").select("contact_id").eq("id", enrollmentId).single();
+  if (error || !enrollment) throw new Error(error?.message || "Enrolment not found");
+  const { error: linkError } = await supabase.from("outreach_contacts").update({ opportunity_id: opportunityId }).eq("id", enrollment.contact_id);
+  if (linkError) throw new Error(linkError.message);
+}
 import {
   accountNameFor,
   leadProblems,
@@ -106,6 +132,19 @@ export function LeadIntakeDialog({ open, onOpenChange, onSaved }: LeadIntakeDial
   const [existing, setExisting] = useState<ExistingMatch | null>(null);
   // Set once the lead is saved, so retrying a failed send never saves it twice.
   const [savedOpportunityId, setSavedOpportunityId] = useState<string | null>(null);
+  // Optional hand-off into a 12-touch sequence if the lead goes quiet.
+  const [sequences, setSequences] = useState<{ id: string; name: string }[]>([]);
+  const [seqEnabled, setSeqEnabled] = useState(false);
+  const [seqId, setSeqId] = useState("");
+  const [seqStart, setSeqStart] = useState(() => defaultSequenceStart(capeTownToday()));
+  const [seqTimezone, setSeqTimezone] = useState<string>(SEQUENCE_TIMEZONES[0]);
+  useEffect(() => {
+    if (!open) return;
+    let cancelled = false;
+    supabase.from("outreach_campaigns").select("id, name").order("created_at", { ascending: false }).limit(50)
+      .then(({ data }) => { if (!cancelled) setSequences(data || []); });
+    return () => { cancelled = true; };
+  }, [open]);
   const fileInput = useRef<HTMLInputElement>(null);
 
   const reset = () => {
@@ -114,6 +153,9 @@ export function LeadIntakeDialog({ open, onOpenChange, onSaved }: LeadIntakeDial
     setForm(null);
     setExisting(null);
     setSavedOpportunityId(null);
+    setSeqEnabled(false);
+    setSeqId("");
+    setSeqStart(defaultSequenceStart(capeTownToday()));
     setLowConfidence(false);
     setReading(false);
     setSaving(null);
@@ -288,6 +330,19 @@ export function LeadIntakeDialog({ open, onOpenChange, onSaved }: LeadIntakeDial
       toast.success(`${accountNameFor(form)} saved as a lead`);
     }
 
+    if (seqEnabled && seqId && opportunityId && user?.id) {
+      const sequence = sequences.find(s => s.id === seqId)?.name || "the sequence";
+      try {
+        const { alreadyEnrolled } = await enrolLeadInSequence({ execute: outreachExecute, linkOpportunity }, {
+          campaignId: seqId, assignedUserId: user.id, startOn: seqStart, timezone: seqTimezone, form, opportunityId,
+        });
+        toast.success(alreadyEnrolled ? `${email} was already in ${sequence}` : `${email} added to ${sequence}, starting ${seqStart}`);
+      } catch (e) {
+        // The lead (and any email) is already saved; enrolment can be retried from the sequence page.
+        toast.error(`Lead saved, but couldn't add to ${sequence}: ${e instanceof Error ? e.message : "unknown error"}. Use "Enrol contact" on the sequence page.`);
+      }
+    }
+
     setSaving(null);
     onOpenChange(false);
     reset();
@@ -443,6 +498,42 @@ export function LeadIntakeDialog({ open, onOpenChange, onSaved }: LeadIntakeDial
               </div>
               <Input value={form.email_subject} onChange={set("email_subject")} placeholder="Subject" maxLength={200} disabled={busy} />
               <Textarea rows={10} value={form.email_body} onChange={set("email_body")} disabled={busy} />
+            </div>
+
+            <div className="space-y-2 rounded-md border border-border p-3">
+              <label className="flex items-start gap-2 text-sm">
+                <Checkbox checked={seqEnabled} onCheckedChange={v => setSeqEnabled(v === true)} disabled={locked || sequences.length === 0} aria-describedby="lead-seq-help" />
+                <span>
+                  <span className="font-medium">Follow up with a sequence if they don't reply</span>
+                  <span id="lead-seq-help" className="block text-xs text-muted-foreground">
+                    {sequences.length === 0
+                      ? "Create a sequence on Outreach Sequences first."
+                      : "Enrols them in a 12-touch sequence assigned to you. Any reply stops it."}
+                  </span>
+                </span>
+              </label>
+              {seqEnabled && (
+                <div className="grid gap-2 sm:grid-cols-3">
+                  <div className="min-w-0 space-y-1">
+                    <Label className="text-xs text-muted-foreground">Sequence</Label>
+                    <Select value={seqId} onValueChange={setSeqId} disabled={locked}>
+                      <SelectTrigger aria-label="Sequence"><SelectValue placeholder="Choose a sequence" /></SelectTrigger>
+                      <SelectContent>{sequences.map(s => <SelectItem key={s.id} value={s.id}>{s.name}</SelectItem>)}</SelectContent>
+                    </Select>
+                  </div>
+                  <div className="min-w-0 space-y-1">
+                    <Label htmlFor="lead-seq-start" className="text-xs text-muted-foreground">Start · Cape Town</Label>
+                    <Input id="lead-seq-start" type="date" value={seqStart} min={capeTownToday()} onChange={e => setSeqStart(e.target.value)} disabled={locked} />
+                  </div>
+                  <div className="min-w-0 space-y-1">
+                    <Label className="text-xs text-muted-foreground">Their timezone</Label>
+                    <Select value={seqTimezone} onValueChange={setSeqTimezone} disabled={locked}>
+                      <SelectTrigger aria-label="Contact timezone"><SelectValue /></SelectTrigger>
+                      <SelectContent>{SEQUENCE_TIMEZONES.map(z => <SelectItem key={z} value={z}>{z.split("/")[1].replace("_", " ")}</SelectItem>)}</SelectContent>
+                    </Select>
+                  </div>
+                </div>
+              )}
             </div>
 
             <div className="flex flex-wrap justify-between gap-2">
