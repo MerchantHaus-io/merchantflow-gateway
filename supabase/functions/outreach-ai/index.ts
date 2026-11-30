@@ -4,7 +4,7 @@ import { createResponsesCall } from '../_shared/outreach-responses.ts';
 import { getLovableAiGatewayResponseHeaders } from '../_shared/outreach-run-id.ts';
 import { outreachSession, enrollmentFor, activeAssignee, OutreachError, json, corsHeaders } from '../_shared/outreach-session.ts';
 import { publicHttps, emailIssue, citationUrl, withoutCitations, researchPersonalisation, storedAiDraft, type StoredAiDraft } from '../_shared/outreach-policy.ts';
-import { OUTREACH_AI_LOGIC_VERSION, buildResearchInstructions, buildResearchInput } from '../_shared/outreach-prompt.ts';
+import { OUTREACH_AI_LOGIC_VERSION, buildResearchInstructions, buildResearchInput, TOUCH_1_SUBJECT, TOUCH_1_TEXT } from '../_shared/outreach-prompt.ts';
 
 const inputSchema = z.object({ enrollment_id: z.string().uuid() });
 const outputSchema = z.object({ summary: z.string(), facts: z.array(z.object({ detail: z.string(), source: z.string(), about: z.enum(['company', 'person']) }).strict()), drafts: z.array(z.object({ touch_number: z.number(), subject: z.string(), text: z.string() }).strict()) }).strict();
@@ -59,6 +59,8 @@ Deno.serve(async req => {
           if (result.drafts.length !== 12 || new Set(result.drafts.map(d => d.touch_number)).size !== 12 || result.drafts.some(d => d.touch_number < 1 || d.touch_number > 12)) throw new OutreachError('AI returned an incomplete cadence; no drafts were saved', 422);
           for (const draft of result.drafts) {
             draft.text = withoutCitations(draft.text);
+            // Touch 1 only records the connection request; never store a drafted note for it.
+            if (draft.touch_number === 1) { draft.subject = TOUCH_1_SUBJECT; draft.text = TOUCH_1_TEXT; }
             const touch = touches?.find(t => t.touch_number === draft.touch_number);
             if (touch?.channel === 'email') { const issue = emailIssue(draft.subject, draft.text); if (issue) throw new OutreachError(`Touch ${draft.touch_number}: ${issue}`, 422); }
           }
