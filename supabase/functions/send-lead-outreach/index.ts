@@ -10,7 +10,7 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
 import { requireRole } from "../_shared/require-auth.ts";
 import { escapeHtml } from "../_shared/email-layout.ts";
 import { isBlockedRecipient } from "../_shared/blocked-emails.ts";
-import { complianceFooterText, listUnsubscribe, withComplianceFooterHtml } from "../_shared/outreach-compliance.ts";
+import { complianceFooterText, listUnsubscribeAll, repFirstReplyTo, withComplianceFooterHtml } from "../_shared/outreach-compliance.ts";
 import { isAddressSuppressed } from "../_shared/outreach-suppression.ts";
 
 const corsHeaders = {
@@ -111,10 +111,13 @@ serve(async (req) => {
     }
     if (bounced && bounced.length > 0) return json({ error: "This address has hard-bounced before and cannot be emailed", code: "recipient_bounced" }, 409);
 
+    // Replies and unsubscribes reach the sending rep's Gmail as well as sales@, so a
+    // follow-up sequence assigned to that rep detects and stops on them automatically.
+    const replyTo = repFirstReplyTo(user?.email, REPLY_TO);
     const resp = await fetch("https://api.resend.com/emails", {
       method: "POST",
       headers: { Authorization: `Bearer ${RESEND_API_KEY}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ from: FROM, to: [to], reply_to: REPLY_TO, subject, html: withComplianceFooterHtml(textToHtml(text)), text: `${text}\n\n${complianceFooterText()}`, headers: { "List-Unsubscribe": listUnsubscribe(REPLY_TO) } }),
+      body: JSON.stringify({ from: FROM, to: [to], reply_to: replyTo, subject, html: withComplianceFooterHtml(textToHtml(text)), text: `${text}\n\n${complianceFooterText()}`, headers: { "List-Unsubscribe": listUnsubscribeAll(replyTo) } }),
     });
     const result = await resp.json().catch(() => ({}));
 

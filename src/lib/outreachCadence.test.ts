@@ -27,3 +27,25 @@ describe('twelve-touch execution rules', () => {
   it('call touch 6 does not leave voicemail, while touches 3 and 9 may', () => { expect(manualOutcomeIssue(6, 'voicemail', '')).toContain('no voicemail'); expect(manualOutcomeIssue(3, 'voicemail', '')).toBeNull(); expect(manualOutcomeIssue(9, 'voicemail', '')).toBeNull(); });
   it('positive and maybe outcomes preserve the contact’s exact reply', () => { expect(manualOutcomeIssue(3, 'positive', '')).toContain('exact words'); expect(manualOutcomeIssue(3, 'maybe', 'Call me next week')).toBeNull(); });
 });
+describe('touch 1 is a logged connection request', () => {
+  it('only accepts "connection request sent" on touch 1, and only on touch 1', async () => {
+    const { manualOutcomeIssue, CONNECTION_REQUESTED } = await import('../../supabase/functions/_shared/outreach-policy');
+    expect(manualOutcomeIssue(1, CONNECTION_REQUESTED, '')).toBeNull();
+    expect(manualOutcomeIssue(1, 'connected', '')).toMatch(/connection request/);
+    expect(manualOutcomeIssue(4, CONNECTION_REQUESTED, '')).toMatch(/Only touch 1/);
+    expect(manualOutcomeIssue(4, 'connected', '')).toBeNull();
+  });
+
+  it('the AI prompt pins touch 1 to the fixed no-note instruction', async () => {
+    const { buildResearchInstructions, TOUCH_1_TEXT, TOUCH_1_SUBJECT } = await import('../../supabase/functions/_shared/outreach-prompt');
+    const text = buildResearchInstructions({ host: 'acme.example', senderName: 'Jordan Rep' });
+    expect(text).toContain(TOUCH_1_TEXT);
+    expect(text).toContain(TOUCH_1_SUBJECT);
+    expect(text).toMatch(/ 1 LinkedIn connection request: send the request only, with no note/);
+  });
+
+  it('shows a readable label in the activity timeline', async () => {
+    const { outcomeLabel } = await import('./outreachActivity');
+    expect(outcomeLabel('connection_requested')).toBe('Connection request sent');
+  });
+});
