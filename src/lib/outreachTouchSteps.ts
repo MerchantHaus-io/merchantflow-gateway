@@ -1,0 +1,96 @@
+// The "What to do" list shown under each touch header in ContactCadence. Pure: no React.
+// Wording follows the cadence template (outreach_touch_template(), drizzle 0001) and the
+// per-touch intent in supabase/functions/_shared/outreach-prompt.ts. It describes the UI;
+// it does not add policy. Button / field names come from UI_LABELS, which the JSX also
+// renders, so a step can never name a button that does not exist (a test pins them).
+
+export const UI_LABELS = {
+  connectionSent: 'Connection request sent',
+  logTouch: 'Log completed touch',
+  approveSend: 'Approve & send',
+  openQuo: 'Open Quo call',
+  openLinkedIn: 'Open LinkedIn',
+  addLinkedIn: 'Add LinkedIn profile',
+  saveLinks: 'Save company links',
+  reply: 'Reply · exact words',
+  outcomePlaceholder: 'outcome list',
+} as const;
+
+export type TouchStepsInput = {
+  touchNumber: number;
+  channel: string;
+  threadTouch?: number | null;
+  hasLinkedIn: boolean;
+  hasPhone: boolean;
+  flaggedLeadIntake?: boolean;
+};
+
+const q = (label: string) => `“${label}”`;
+
+/** 2–4 short, numbered-list steps for a pending touch, ending with the button that records it. */
+export function touchSteps({ touchNumber, channel, threadTouch, hasLinkedIn, hasPhone, flaggedLeadIntake }: TouchStepsInput): string[] {
+  const L = UI_LABELS;
+  const addProfile = `Add their LinkedIn profile under Company research, then click ${q(L.saveLinks)}.`;
+  const openProfile = hasLinkedIn ? `Click ${q(L.openLinkedIn)}` : 'Open their LinkedIn profile';
+  const recordManual = `Choose what happened in the ${L.outcomePlaceholder}, then click ${q(L.logTouch)}.`;
+  const pasteReply = `If they replied, paste their exact words in ${q(L.reply)} first.`;
+
+  if (channel === 'linkedin' && touchNumber === 1) {
+    return [
+      ...(hasLinkedIn ? [] : [addProfile]),
+      `${openProfile} and send a connection request with no note and no message.`,
+      `Come back and click ${q(L.connectionSent)}.`,
+    ];
+  }
+  if (channel === 'linkedin') {
+    const action = touchNumber === 4
+      ? `${openProfile}. Comment only if they or the company posted on a related topic in the last 30 days; otherwise like a company post.`
+      : touchNumber === 7
+        ? `${openProfile}. If you are connected, send the message from the draft; if not, like a recent company post.`
+        : touchNumber === 10
+          ? `${openProfile} and share the useful point from the draft. No ask and no pitch.`
+          : `${openProfile} and do this step from the draft.`;
+    return [...(hasLinkedIn ? [] : [addProfile]), action, pasteReply, recordManual];
+  }
+  if (channel === 'call') {
+    const dial = hasPhone
+      ? `Click ${q(L.openQuo)} and use the call script below.`
+      : 'No phone number is saved for this contact, so there is nothing to dial from here.';
+    const voicemail = touchNumber === 6
+      ? 'Call at a different time slot from touch 3. Do not leave a voicemail.'
+      : 'If nobody answers, leave the voicemail from the script (under 20 seconds).';
+    return [dial, voicemail, pasteReply, recordManual];
+  }
+  // Email
+  if (flaggedLeadIntake) {
+    return [
+      `Lead Intake already sent the intro; ${q(L.approveSend)} will skip it.`,
+      `Click ${q(L.approveSend)} to skip this touch and move on.`,
+    ];
+  }
+  return [
+    'Review or edit the subject and draft below: under 90 words, with exactly one question.',
+    ...(threadTouch ? [`This replies in touch ${threadTouch}'s email thread.`] : []),
+    `Click ${q(L.approveSend)}. It sends from the assignee's Gmail, 16:00–20:00 SAST on working days.`,
+  ];
+}
+
+export type TouchBlockerInput = {
+  enrollmentStatus: string;
+  mine: boolean;
+  assigneeName?: string | null;
+  /** Number of an earlier touch that is still pending, if any. */
+  earlierPending?: number | null;
+  due: boolean;
+  dueLabel: string;
+};
+
+/** One line explaining why this pending touch's buttons are disabled, or null when it is the rep's turn. */
+export function touchBlocker({ enrollmentStatus, mine, assigneeName, earlierPending, due, dueLabel }: TouchBlockerInput): string | null {
+  if (enrollmentStatus === 'paused') return 'The cadence is paused. Resume it to act on this touch.';
+  if (enrollmentStatus !== 'active') return `The cadence has stopped (${enrollmentStatus.replace(/_/g, ' ')}), so this touch cannot be recorded.`;
+  if (!mine) return `Assigned to ${assigneeName || 'another teammate'}; only they can record this touch.`;
+  if (earlierPending) return `Finish touch ${earlierPending} first.`;
+  if (!due) return `Not due until ${dueLabel}.`;
+  return null;
+}
