@@ -1,7 +1,9 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { UI_LABELS, touchBlocker, touchSteps } from './outreachTouchSteps';
+import { UI_LABELS, sendWindowLabel, touchBlocker, touchSteps } from './outreachTouchSteps';
+import { formatSendWindow, threadParentIssue } from './outreachTouchGuards';
+import { LEAD_INTAKE_INTRO_NOTE, emailIssue } from '../../supabase/functions/_shared/outreach-policy';
 
 const base = { hasLinkedIn: true, hasPhone: true };
 const q = (label: string) => `“${label}”`;
@@ -50,6 +52,32 @@ describe('touchSteps', () => {
     expect(s5[1]).toBe("This replies in touch 2's email thread.");
     expect(s5.at(-1)).toBe(`Click ${q('Approve & send')}. It sends from the assignee's Gmail, 16:00–20:00 SAST on working days.`);
   });
+  it('a thread issue replaces Approve & send with the Skip instruction and drops the thread line', () => {
+    const touch5 = { touch_number: 5, status: 'pending', thread_touch: 2 };
+    const issue = threadParentIssue(touch5, [{ touch_number: 2, status: 'skipped' }]);
+    const s = touchSteps({ ...base, touchNumber: 5, channel: 'email', threadTouch: 2, threadIssue: issue });
+    expect(s).toEqual([
+      'Review or edit the subject and draft below: under 90 words, with exactly one question.',
+      `Add a reason under ${q('Skip / snooze reason')} and click ${q('Skip')}.`,
+    ]);
+    expect(s.join(' ')).not.toContain('Approve & send');
+    expect(s.join(' ')).not.toContain('email thread');
+  });
+  it('flagged Lead Intake email whose draft fails emailIssue says Skip, not Approve & send', () => {
+    const issue = emailIssue('', '');
+    expect(issue).not.toBeNull();
+    const s = touchSteps({ ...base, touchNumber: 5, channel: 'email', threadTouch: 2, flaggedLeadIntake: true, emailIssue: issue });
+    expect(s).toEqual(['Lead Intake already sent the intro, so this touch is not needed.', `Add a reason under ${q('Skip / snooze reason')} and click ${q('Skip')}.`]);
+    // A flagged touch is exempt from the thread rule, so a valid draft still uses Approve & send to skip.
+    expect(touchSteps({ ...base, touchNumber: 5, channel: 'email', flaggedLeadIntake: true, emailIssue: null, threadIssue: threadParentIssue({ touch_number: 5, status: 'pending', thread_touch: 2, notes: LEAD_INTAKE_INTRO_NOTE }, []) }).at(-1)).toContain(q('Approve & send'));
+  });
+  it('touch 4 step mirrors the draft REP gate and prompt rule 28', () => {
+    const s = touchSteps({ ...base, touchNumber: 4, channel: 'linkedin' });
+    expect(s[0]).toBe(`Click ${q('Open LinkedIn')}. Comment only if they or the company posted on a related topic in the last 30 days. Otherwise skip, as the draft's REP line says; if it suggests liking a company post instead, do that.`);
+    const prompt = readFileSync(resolve(__dirname, '../../supabase/functions/_shared/outreach-prompt.ts'), 'utf8');
+    expect(prompt).toContain('posted in the last 30 days on a related topic. Otherwise skip.');
+    expect(prompt).toContain('recommend skipping and liking a company post instead');
+  });
   it('flagged Lead Intake email says Approve & send will skip it', () => {
     const s = touchSteps({ ...base, touchNumber: 5, channel: 'email', threadTouch: 2, flaggedLeadIntake: true });
     expect(s[0]).toBe(`Lead Intake already sent the intro; ${q('Approve & send')} will skip it.`);
@@ -75,6 +103,15 @@ describe('touchBlocker', () => {
     expect(touchBlocker({ ...ok, mine: false, assigneeName: 'Ann' })).toBe('Assigned to Ann; only they can record this touch.');
     expect(touchBlocker({ ...ok, earlierPending: 2, due: false })).toBe('Finish touch 2 first.');
     expect(touchBlocker({ ...ok, due: false })).toBe('Not due until Dec 1, 9:00 AM CT.');
+  });
+  it('a closed send window says when Approve & send opens, using the shared window label', () => {
+    const label = sendWindowLabel(formatSendWindow(new Date('2026-12-01T14:00:00Z')));
+    expect(label).toBe('Tue 1 Dec, 16:00–20:00 SAST');
+    expect(touchBlocker({ ...ok, windowLabel: label })).toBe('Approve & send opens Tue 1 Dec, 16:00–20:00 SAST.');
+    expect(sendWindowLabel(null)).toBe('on the next working day, 16:00–20:00 SAST');
+    // Earlier, more fundamental blockers still win (Skip is hidden while paused).
+    expect(touchBlocker({ ...ok, enrollmentStatus: 'paused', windowLabel: label })).toContain('paused');
+    expect(touchBlocker({ ...ok, due: false, windowLabel: label })).toContain('Not due');
   });
 });
 
