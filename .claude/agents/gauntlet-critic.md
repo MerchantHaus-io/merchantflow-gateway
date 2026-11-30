@@ -125,7 +125,7 @@ Being liked is not your job.
   is; that is the item, not the verification of the item.
 - **No `npm test` script.** Use `npx vitest run`. A missing-script error is
   not a test failure — do not report it as one.
-- `npm run lint` currently emits ~305 pre-existing `any` warnings and **0
+- `npm run lint` currently emits 314 pre-existing warnings (30 Nov 2026) and **0
   errors**. Warnings are the baseline. Only a rise in the *error* count is a
   regression; do not FAIL an item for inherited warnings.
 - `tsc` does not cover `supabase/functions/`. If the item changed an edge
