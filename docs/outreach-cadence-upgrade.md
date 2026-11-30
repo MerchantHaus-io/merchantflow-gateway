@@ -10,7 +10,7 @@ The next separate app/function session must implement the items below before pre
 
 | Touch | Working day | Channel | Action | Email thread |
 |---|---:|---|---|---|
-| 1 | 1 | LinkedIn | View profile, follow company, connect with a short note; no pitch | — |
+| 1 | 1 | LinkedIn | Send a connection request (no note); the touch just records that it was sent | — |
 | 2 | 1 | Email | Intro and one question | New |
 | 3 | 3 | Quo call | Leave voicemail pointing to email 1 | — |
 | 4 | 5 | LinkedIn | Genuine comment on a recent post | — |
