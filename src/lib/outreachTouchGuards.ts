@@ -1,0 +1,172 @@
+// Client-side guards for a single cadence touch in ContactCadence. Pure functions:
+// no React, no Supabase. The server (outreach-execute) still enforces every rule;
+// these exist so the rep sees why a button is disabled instead of a failed send.
+import { manualOutcomeIssue, outreachWindow } from '../../supabase/functions/_shared/outreach-policy';
+import { isUnsubscribeRequest } from '../../supabase/functions/_shared/outreach-suppression';
+
+const CAPE_TZ = 'Africa/Johannesburg';
+/** South Africa has no DST: SAST is always UTC+2. */
+const SAST_OFFSET_HOURS = 2;
+export const SEND_WINDOW_START_HOUR = 16;
+
+// ---------------------------------------------------------------- opt-out replies
+
+/** True when the reply text, on its own, reads as an unsubscribe / remove-me request. */
+export function replyReadsAsOptOut(reply: string | null | undefined): boolean {
+  return isUnsubscribeRequest(null, reply ?? null);
+}
+
+// ---------------------------------------------------------------- threaded emails
+
+export type ThreadTouchFields = {
+  touch_number: number;
+  status: string;
+  thread_touch?: number | null;
+  provider_message_id?: string | null;
+  provider_thread_id?: string | null;
+};
+
+const SKIP_HINT = 'Add a reason and Skip this touch below.';
+
+/**
+ * Why a threaded email touch (touch.thread_touch set, e.g. 5 replies to 2) cannot be
+ * sent, or null when it can. Mirrors outreach-execute: the parent must exist and carry
+ * both provider_message_id and provider_thread_id. A `sending:` claim is not a message id.
+ */
+export function threadParentIssue(touch: ThreadTouchFields | null | undefined, touches: ThreadTouchFields[]): string | null {
+  if (!touch?.thread_touch) return null;
+  const n = touch.thread_touch;
+  const parent = touches.find(t => t.touch_number === n);
+  if (!parent) return `Touch ${n} is missing, so there is no thread to reply in. ${SKIP_HINT}`;
+  if (parent.status === 'skipped') return `Touch ${n} was skipped, so there is no thread to reply in. ${SKIP_HINT}`;
+  if (parent.status === 'pending') {
+    return parent.provider_message_id?.startsWith('sending:')
+      ? `Touch ${n}'s send is unconfirmed, so there is no thread to reply in yet. Resolve touch ${n} first.`
+      : `Touch ${n} has not been sent yet, so there is no thread to reply in. Send touch ${n} first.`;
+  }
+  if (parent.status !== 'completed') return `Touch ${n} is ${parent.status}, so there is no thread to reply in. ${SKIP_HINT}`;
+  if (!parent.provider_message_id || parent.provider_message_id.startsWith('sending:') || !parent.provider_thread_id) {
+    return `Touch ${n} has no confirmed Gmail message on record, so there is no thread to reply in. ${SKIP_HINT}`;
+  }
+  return null;
+}
+
+// ---------------------------------------------------------------- send window
+
+/** YYYY-MM-DD in Cape Town, the format outreach_working_day(d date) takes. */
+export function capeDate(now: Date): string {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: CAPE_TZ, year: 'numeric', month: '2-digit', day: '2-digit' }).format(now);
+}
+
+function capeHour(now: Date): number {
+  return Number(new Intl.DateTimeFormat('en-GB', { timeZone: CAPE_TZ, hour: '2-digit', hourCycle: 'h23' }).format(now));
+}
+
+function addDays(date: string, days: number): string {
+  const [y, m, d] = date.split('-').map(Number);
+  return new Date(Date.UTC(y, m - 1, d + days)).toISOString().slice(0, 10);
+}
+
+function windowStart(date: string): Date {
+  const [y, m, d] = date.split('-').map(Number);
+  return new Date(Date.UTC(y, m - 1, d, SEND_WINDOW_START_HOUR - SAST_OFFSET_HOURS));
+}
+
+/** Today and the following `count - 1` Cape Town dates. */
+export function capeDates(now: Date, count: number): string[] {
+  const start = capeDate(now);
+  return Array.from({ length: count }, (_, i) => addDays(start, i));
+}
+
+/** Weekday-only fallback for when the holiday RPC is unavailable. */
+export function isWeekday(date: string): boolean {
+  const [y, m, d] = date.split('-').map(Number);
+  const dow = new Date(Date.UTC(y, m - 1, d)).getUTCDay();
+  return dow !== 0 && dow !== 6;
+}
+
+/** Same rule as the server: inside 16:00–20:00 Cape Town on a working day. */
+export function inSendWindow(now: Date, workingToday: boolean): boolean {
+  return workingToday && outreachWindow(now);
+}
+
+/**
+ * Start of the next send window: `now` when already inside one, today's 16:00 SAST
+ * when it is earlier on a working day, else 16:00 SAST on the next working day.
+ * Null if no working day is found within `horizonDays`.
+ */
+export function nextSendWindow(now: Date, isWorkingDay: (capeDate: string) => boolean, horizonDays = 60): Date | null {
+  const today = capeDate(now);
+  const workingToday = isWeekday(today) && isWorkingDay(today);
+  if (inSendWindow(now, workingToday)) return now;
+  if (workingToday && capeHour(now) < SEND_WINDOW_START_HOUR) return windowStart(today);
+  for (let i = 1; i <= horizonDays; i++) {
+    const date = addDays(today, i);
+    if (isWeekday(date) && isWorkingDay(date)) return windowStart(date);
+  }
+  return null;
+}
+
+/** "Mon 30 Nov, 16:00–20:00 SAST". */
+export function formatSendWindow(start: Date): string {
+  const day = new Intl.DateTimeFormat('en-GB', { timeZone: CAPE_TZ, weekday: 'short', day: 'numeric', month: 'short' }).format(start).replace(',', '');
+  return `${day}, 16:00–20:00 SAST`;
+}
+
+// ---------------------------------------------------------------- manual outcomes
+
+/** Must equal the `complete` action's zod enum in supabase/functions/outreach-execute/index.ts (a test checks). */
+export const MANUAL_OUTCOMES = ['no_answer', 'voicemail', 'connected', 'meeting_booked', 'positive', 'maybe', 'not_interested', 'replied'] as const;
+export type ManualOutcome = typeof MANUAL_OUTCOMES[number];
+export type OutcomeOption = { id: string; label: string; value: ManualOutcome };
+
+export const CALL_OUTCOME_OPTIONS: readonly OutcomeOption[] = [
+  { id: 'no_answer', label: 'No answer', value: 'no_answer' },
+  { id: 'voicemail', label: 'Voicemail left', value: 'voicemail' },
+  { id: 'connected', label: 'Connected / engaged', value: 'connected' },
+  { id: 'meeting_booked', label: 'Meeting booked', value: 'meeting_booked' },
+  { id: 'positive', label: 'Positive reply', value: 'positive' },
+  { id: 'maybe', label: 'Maybe / interested later', value: 'maybe' },
+  { id: 'not_interested', label: 'Not interested', value: 'not_interested' },
+  { id: 'replied', label: 'Other reply', value: 'replied' },
+];
+
+// TODO(follow-up): several LinkedIn actions share an enum value (request sent / engaged /
+// DM sent all record as no_answer). Telling them apart in analytics needs the `complete`
+// enum in outreach-execute extended; until then the label is kept in the touch notes.
+export const LINKEDIN_OUTCOME_OPTIONS: readonly OutcomeOption[] = [
+  { id: 'li_request_sent', label: 'Connection request sent', value: 'no_answer' },
+  { id: 'li_engaged', label: 'Commented / engaged on a post', value: 'no_answer' },
+  { id: 'li_dm_sent', label: 'DM sent', value: 'no_answer' },
+  { id: 'li_connected', label: 'Connected (request accepted)', value: 'connected' },
+  { id: 'li_meeting_booked', label: 'Meeting booked', value: 'meeting_booked' },
+  { id: 'li_positive', label: 'Positive reply', value: 'positive' },
+  { id: 'li_maybe', label: 'Maybe / later', value: 'maybe' },
+  { id: 'li_not_interested', label: 'Not interested (opts out & suppresses)', value: 'not_interested' },
+  { id: 'li_other_reply', label: 'Other reply', value: 'replied' },
+];
+
+export function outcomeOptions(channel: string | null | undefined): readonly OutcomeOption[] {
+  return channel === 'linkedin' ? LINKEDIN_OUTCOME_OPTIONS : CALL_OUTCOME_OPTIONS;
+}
+
+export function defaultOutcomeId(channel: string | null | undefined): string {
+  return outcomeOptions(channel)[0].id;
+}
+
+export function findOutcomeOption(channel: string | null | undefined, id: string): OutcomeOption {
+  const options = outcomeOptions(channel);
+  return options.find(o => o.id === id) ?? options[0];
+}
+
+/** Same rule the server applies, so the button state cannot disagree with it. */
+export function outcomeIssue(touchNumber: number, option: OutcomeOption, reply: string): string | null {
+  return manualOutcomeIssue(touchNumber, option.value, reply);
+}
+
+/** Notes sent with `complete`. LinkedIn notes lead with the chosen label so intent survives in the timeline. */
+export function outcomeNotes(channel: string | null | undefined, option: OutcomeOption, notes: string): string {
+  if (channel !== 'linkedin') return notes;
+  const prefix = `LinkedIn: ${option.label}`;
+  return notes.trim() ? `${prefix}\n${notes}` : prefix;
+}
