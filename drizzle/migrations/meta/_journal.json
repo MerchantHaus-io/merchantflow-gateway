@@ -85,6 +85,20 @@
       "when": 1796060000001,
       "tag": "0011_apply_pending_0010",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1796060060001,
+      "tag": "0012_user_roles_table_grants",
+      "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1796060120001,
+      "tag": "0013_suppression_stops_live_cadences",
+      "breakpoints": true
     }
   ]
 }
