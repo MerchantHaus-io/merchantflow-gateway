@@ -152,7 +152,7 @@ treatment that 2D-5 removed from `/scoping` is still present, verbatim, on
 ## 24 Nov 2026 — outreach suppressions (drizzle 0006)
 
 **Outreach tables fixed by drizzle 0008 (PR #148), live in production — checked 30 Nov
-2026: TRUNCATE is false for anon and authenticated. `user_roles` is fixed by 0011,
+2026: TRUNCATE is false for anon and authenticated. `user_roles` is fixed by 0012,
 pending apply.** After deploy, confirm
 `has_table_privilege('authenticated','public.user_roles','TRUNCATE')` (and
 `MAINTAIN`) is false.
@@ -167,11 +167,11 @@ was created the same way in 0001 and is likely in the same state (not checked).
 **Severity:** real
 **Resolution:** the 30 Nov production check confirmed `outreach_touches` was in
 the same state, and the sweep also found `authenticated` holding TRUNCATE on
-`public.user_roles` (0000 REVOKEd from anon only); 0011 resets it.
+`public.user_roles` (0000 REVOKEd from anon only); 0012 resets it.
 
-## 30 Nov 2026 — default table rights across `public` (found during drizzle 0011)
+## 30 Nov 2026 — default table rights across `public` (found during drizzle 0012)
 
-**What:** The 0008/0011 sweep only covered drizzle-managed tables. A read-only
+**What:** The 0008/0012 sweep only covered drizzle-managed tables. A read-only
 production count on 30 Nov 2026 found that `authenticated` holds TRUNCATE on
 **89 of 91** tables in `public`, and `anon` holds it on 87. The cause is the same:
 the schema's default ACLs grant ALL on new tables, and the Lovable/Supabase
@@ -181,13 +181,13 @@ default ACL for tables created after it. Existing tables keep their rights, anon
 still gets SELECT/INSERT/UPDATE/DELETE on new tables, and `supabase_admin`'s
 defaults are untouched.
 **Where:** `supabase/migrations/` (every CREATE TABLE in `public`); default ACLs on schema `public`
-**Why not fixed:** this is outside the drizzle 0008/0011 items, and it needs its own
+**Why not fixed:** this is outside the drizzle 0008/0012 items, and it needs its own
 migration that is checked table by table against each table's policies
 **Severity:** real
 
-## 30 Nov 2026 — follow-ups from drizzle 0011/0012 review
+## 30 Nov 2026 — follow-ups from drizzle 0012/0013 review
 
-**What:** 0008 and 0011 leave the default-ACL `sandbox_exec_cuqjaddtmkotgvfsgcol=ar` and
+**What:** 0008 and 0012 leave the default-ACL `sandbox_exec_cuqjaddtmkotgvfsgcol=ar` and
 `sandbox_exec=ar` (SELECT, INSERT) entries on `outreach_enrollments`,
 `outreach_touches`, `user_roles` and the other 0008 tables, which includes INSERT on the role table.
 These roles appear on most tables in `public`.
@@ -197,7 +197,7 @@ These roles appear on most tables in `public`.
 
 **What:** a race in the bulk sender. `send-outreach-emails` checks suppressions
 and then writes `status:"sent"` filtered only by id. If a suppression lands in
-between, drizzle 0012 opts the contact out and that write sets it back to `sent`.
+between, drizzle 0013 opts the contact out and that write sets it back to `sent`.
 **Where:** `supabase/functions/send-outreach-emails/index.ts:143-151`
 **Why not fixed:** client/edge change; this was a migration-only session. Fix: add `.neq("status","opted_out")` to that update
 **Severity:** minor
@@ -207,5 +207,5 @@ terminal status (cancelled/replied/not_interested/completed) back to `active`.
 The revived enrolment has only cancelled touches, so it produces nothing, but it
 shows as live and is not stopped when its contact later becomes `sent`.
 **Where:** `drizzle/migrations/0002_outreach_stop_after_assignment_changes.sql` (outreach_validate_enrollment)
-**Why not fixed:** outside the 0011/0012 items
+**Why not fixed:** outside the 0012/0013 items
 **Severity:** minor
