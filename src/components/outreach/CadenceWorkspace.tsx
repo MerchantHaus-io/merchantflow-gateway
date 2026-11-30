@@ -23,7 +23,7 @@ import { buildQueue, queueCounts, type QueueChannelFilter, type QueueItem, type 
 import { eligibleForResearch, researchBatch, streamResearch } from '@/lib/outreachResearch';
 import { canCreateDeal, createDealFromOutreach, type ConvertClient } from '@/lib/outreachConvert';
 import { flaggedTouchesToSkip } from '../../../supabase/functions/_shared/outreach-policy';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { Mail, Phone, Linkedin, Upload, UserPlus, Search, RefreshCw, ArrowRight, Pause, Play, Check, SkipForward, CalendarClock, Sparkles, ExternalLink, Send, Square, AlertCircle } from 'lucide-react';
 import { guessMapping, previewCsv, readCsv, nextTouch, ctDate, ctInputToUtc, emailIssue, type CsvField } from '@/lib/outreachCadence';
 import { toast } from 'sonner';
@@ -59,7 +59,13 @@ export function CadenceWorkspace({ campaignId, contacts, importFile, onImportFil
   const client = useQueryClient();
   const upload = useRef<HTMLInputElement>(null);
   const [scope, setScope] = useState('mine'); const [filter, setFilter] = useState('due'); const [search, setSearch] = useState('');
-  const [selected, setSelected] = useState<string | null>(null);
+  // ?enrollment=<id> (the home screen's outreach list links here) opens that contact's cadence.
+  const [searchParams, setSearchParams] = useSearchParams();
+  const [selected, setSelectedState] = useState<string | null>(() => searchParams.get('enrollment'));
+  const setSelected = (id: string | null) => {
+    setSelectedState(id);
+    if (!id && searchParams.has('enrollment')) { const next = new URLSearchParams(searchParams); next.delete('enrollment'); setSearchParams(next, { replace: true }); }
+  };
   const [addOpen, setAddOpen] = useState(false); const [existing, setExisting] = useState('new');
   const [assignee, setAssignee] = useState(''); const [startOn, setStartOn] = useState(today()); const [timezone, setTimezone] = useState('America/New_York');
   const [form, setForm] = useState({ email: '', first_name: '', last_name: '', company: '', phone: '', website: '', linkedin: '' });
