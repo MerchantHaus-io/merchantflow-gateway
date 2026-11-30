@@ -36,11 +36,13 @@ async function outreachExecute(body: Record<string, unknown>) {
 }
 
 /** Links the enrolment's outreach contact to the lead's deal (activity logging, "Open deal"). */
-async function linkOpportunity(enrollmentId: string, opportunityId: string) {
-  const { data: enrollment, error } = await supabase.from("outreach_enrollments").select("contact_id").eq("id", enrollmentId).single();
+async function linkOpportunity(enrollmentId: string, opportunityId: string): Promise<string> {
+  const { data: enrollment, error } = await supabase.from("outreach_enrollments").select("contact_id, status").eq("id", enrollmentId).single();
   if (error || !enrollment) throw new Error(error?.message || "Enrolment not found");
-  const { error: linkError } = await supabase.from("outreach_contacts").update({ opportunity_id: opportunityId }).eq("id", enrollment.contact_id);
+  // Never repoint a contact that is already linked to another deal.
+  const { error: linkError } = await supabase.from("outreach_contacts").update({ opportunity_id: opportunityId }).eq("id", enrollment.contact_id).is("opportunity_id", null);
   if (linkError) throw new Error(linkError.message);
+  return enrollment.status;
 }
 import {
   accountNameFor,
@@ -156,6 +158,7 @@ export function LeadIntakeDialog({ open, onOpenChange, onSaved }: LeadIntakeDial
     setSeqEnabled(false);
     setSeqId("");
     setSeqStart(defaultSequenceStart(capeTownToday()));
+    setSeqTimezone(SEQUENCE_TIMEZONES[0]);
     setLowConfidence(false);
     setReading(false);
     setSaving(null);
@@ -291,6 +294,10 @@ export function LeadIntakeDialog({ open, onOpenChange, onSaved }: LeadIntakeDial
 
   const submit = async (mode: "save" | "send") => {
     if (!form) return;
+    if (seqEnabled && !seqId) {
+      toast.error("Choose a sequence, or untick “Follow up with a sequence”");
+      return;
+    }
     const problems = leadProblems(form, { sending: mode === "send" });
     if (problems.length) {
       toast.error(problems[0]);
@@ -333,10 +340,12 @@ export function LeadIntakeDialog({ open, onOpenChange, onSaved }: LeadIntakeDial
     if (seqEnabled && seqId && opportunityId && user?.id) {
       const sequence = sequences.find(s => s.id === seqId)?.name || "the sequence";
       try {
-        const { alreadyEnrolled } = await enrolLeadInSequence({ execute: outreachExecute, linkOpportunity }, {
+        const { alreadyEnrolled, status } = await enrolLeadInSequence({ execute: outreachExecute, linkOpportunity }, {
           campaignId: seqId, assignedUserId: user.id, startOn: seqStart, timezone: seqTimezone, form, opportunityId,
         });
-        toast.success(alreadyEnrolled ? `${email} was already in ${sequence}` : `${email} added to ${sequence}, starting ${seqStart}`);
+        if (!alreadyEnrolled) toast.success(`${email} added to ${sequence}, starting ${seqStart}`);
+        else if (status === "active" || status === "paused") toast.info(`${email} is already in ${sequence} (${status})`);
+        else toast.warning(`${email} already went through ${sequence} (${status}); they were not re-enrolled`);
       } catch (e) {
         // The lead (and any email) is already saved; enrolment can be retried from the sequence page.
         toast.error(`Lead saved, but couldn't add to ${sequence}: ${e instanceof Error ? e.message : "unknown error"}. Use "Enrol contact" on the sequence page.`);
@@ -508,7 +517,7 @@ export function LeadIntakeDialog({ open, onOpenChange, onSaved }: LeadIntakeDial
                   <span id="lead-seq-help" className="block text-xs text-muted-foreground">
                     {sequences.length === 0
                       ? "Create a sequence on Outreach Sequences first."
-                      : "Enrols them in a 12-touch sequence assigned to you. Any reply stops it."}
+                      : "Enrols them in a 12-touch sequence from your own email, assigned to you. Replies to your sequence emails stop it automatically. Replies to this intro email go to sales@ and do not; record those on the contact."}
                   </span>
                 </span>
               </label>

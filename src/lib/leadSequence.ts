@@ -5,6 +5,7 @@
 // sequence workspace uses, so assignee, tenant and opt-out checks all apply.
 
 import type { LeadForm } from "./leadIntake";
+import { publicHttps } from "../../supabase/functions/_shared/outreach-policy";
 
 export const SEQUENCE_TIMEZONES = ["America/New_York", "America/Chicago", "America/Denver", "America/Los_Angeles"] as const;
 
@@ -34,12 +35,9 @@ export function sequenceWebsite(raw: string): string | undefined {
   const value = raw.trim();
   if (!value) return undefined;
   const withScheme = /^https?:\/\//i.test(value) ? value.replace(/^http:\/\//i, "https://") : `https://${value}`;
-  try {
-    const url = new URL(withScheme);
-    return url.protocol === "https:" && url.hostname.includes(".") ? url.toString() : undefined;
-  } catch {
-    return undefined;
-  }
+  // Same check outreach-execute applies, so a website it would reject is omitted
+  // instead of failing the whole enrolment.
+  return publicHttps(withScheme) ?? undefined;
 }
 
 export interface EnrolLeadInput {
@@ -54,8 +52,8 @@ export interface EnrolLeadInput {
 export interface EnrolLeadDeps {
   /** Calls the outreach-execute edge function and returns its JSON (throws on error). */
   execute: (body: Record<string, unknown>) => Promise<{ enrollment_id?: string; existing?: boolean }>;
-  /** Links the enrolment's outreach contact to the lead's opportunity. */
-  linkOpportunity: (enrollmentId: string, opportunityId: string) => Promise<void>;
+  /** Links the enrolment's outreach contact to the lead's opportunity (never repoints an existing link). Returns the enrolment status. */
+  linkOpportunity: (enrollmentId: string, opportunityId: string) => Promise<string>;
 }
 
 export function enrolPayload(input: EnrolLeadInput): Record<string, unknown> {
@@ -81,10 +79,10 @@ export function enrolPayload(input: EnrolLeadInput): Record<string, unknown> {
  * Enrols the lead and links it to the lead's deal, so sequence activity is logged
  * on the deal and the sequence shows "Open deal" instead of "Create deal".
  */
-export async function enrolLeadInSequence(deps: EnrolLeadDeps, input: EnrolLeadInput): Promise<{ enrollmentId: string; alreadyEnrolled: boolean }> {
+export async function enrolLeadInSequence(deps: EnrolLeadDeps, input: EnrolLeadInput): Promise<{ enrollmentId: string; alreadyEnrolled: boolean; status: string }> {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(input.startOn)) throw new Error("Choose a sequence start date");
   const result = await deps.execute(enrolPayload(input));
   if (!result?.enrollment_id) throw new Error("The sequence did not confirm the enrolment");
-  await deps.linkOpportunity(result.enrollment_id, input.opportunityId);
-  return { enrollmentId: result.enrollment_id, alreadyEnrolled: !!result.existing };
+  const status = await deps.linkOpportunity(result.enrollment_id, input.opportunityId);
+  return { enrollmentId: result.enrollment_id, alreadyEnrolled: !!result.existing, status };
 }

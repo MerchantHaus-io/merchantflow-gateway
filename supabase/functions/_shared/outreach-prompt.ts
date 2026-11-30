@@ -18,7 +18,7 @@
 // overwriting edited drafts). Swapping this file does not remove those.
 // ============================================================================
 
-export const OUTREACH_AI_LOGIC_VERSION = 'merchanthaus-sdr-research/2026-11-24.2';
+export const OUTREACH_AI_LOGIC_VERSION = 'merchanthaus-sdr-research/2026-11-30.1';
 
 /** Touch 1 is not drafted: it only records that the LinkedIn connection request was sent. */
 export const TOUCH_1_SUBJECT = 'LinkedIn connection request';

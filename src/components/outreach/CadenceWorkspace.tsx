@@ -268,7 +268,7 @@ function ContactCadence({ enrollment, contact, touches, team, userId, refresh }:
   const [snooze, setSnooze] = useState(''); const [reason, setReason] = useState(''); const [handoffId, setHandoffId] = useState(team.find(t => t.name.toLowerCase().includes('darryn'))?.user_id || '');
   const [busy, setBusy] = useState(false); const [aiStatus, setAiStatus] = useState(''); const abort = useRef<AbortController | null>(null);
   const [website, setWebsite] = useState(enrollment.website_url || ''); const [linkedin, setLinkedin] = useState(enrollment.linkedin_url || '');
-  useEffect(() => { setSubject(touch?.subject || ''); setDraft(touch?.draft_text || ''); setNotes(touch?.notes || ''); setReply(touch?.reply_word_for_word || ''); setOutcome(touch?.touch_number === 1 ? 'connection_requested' : touch?.channel === 'linkedin' ? 'connected' : 'no_answer'); }, [touch?.id, touch?.updated_at]);
+  useEffect(() => { setSubject(touch?.subject || ''); setDraft(touch?.draft_text || ''); setNotes(touch?.notes || ''); setReply(touch?.reply_word_for_word || ''); setProviderRef(''); setOutcome(touch?.touch_number === 1 ? 'connection_requested' : touch?.channel === 'linkedin' ? 'connected' : 'no_answer'); }, [touch?.id, touch?.updated_at]);
   useEffect(() => () => abort.current?.abort(), []);
   const mine = enrollment.assigned_user_id === userId;
   const actionable = mine && enrollment.status === 'active' && touch?.id === next?.id && touch.status === 'pending';

@@ -24,6 +24,8 @@ describe("sequenceWebsite", () => {
     expect(sequenceWebsite("")).toBeUndefined();
     expect(sequenceWebsite("not a site")).toBeUndefined();
     expect(sequenceWebsite("localhost")).toBeUndefined();
+    // Anything outreach-execute's publicHttps rejects is omitted, never sent.
+    for (const bad of ["shop.local", "acme.test", "10.0.0.1", "acme.com:8080", "user:pw@acme.com", "acme.internal"]) expect(sequenceWebsite(bad)).toBeUndefined();
   });
 });
 
@@ -41,27 +43,27 @@ describe("enrolPayload", () => {
 describe("enrolLeadInSequence", () => {
   it("enrols, then links the enrolment to the lead's deal", async () => {
     const execute = vi.fn(async () => ({ enrollment_id: "enr-1" }));
-    const linkOpportunity = vi.fn(async () => {});
-    await expect(enrolLeadInSequence({ execute, linkOpportunity }, input)).resolves.toEqual({ enrollmentId: "enr-1", alreadyEnrolled: false });
+    const linkOpportunity = vi.fn(async () => "active");
+    await expect(enrolLeadInSequence({ execute, linkOpportunity }, input)).resolves.toEqual({ enrollmentId: "enr-1", alreadyEnrolled: false, status: "active" });
     expect(execute).toHaveBeenCalledWith(expect.objectContaining({ action: "enroll", campaign_id: "camp-1" }));
     expect(linkOpportunity).toHaveBeenCalledWith("enr-1", "opp-1");
   });
 
-  it("reports an existing enrolment and still links it", async () => {
-    const linkOpportunity = vi.fn(async () => {});
+  it("reports an existing enrolment with its status and still links it", async () => {
+    const linkOpportunity = vi.fn(async () => "completed");
     const result = await enrolLeadInSequence({ execute: async () => ({ enrollment_id: "enr-9", existing: true }), linkOpportunity }, input);
-    expect(result).toEqual({ enrollmentId: "enr-9", alreadyEnrolled: true });
+    expect(result).toEqual({ enrollmentId: "enr-9", alreadyEnrolled: true, status: "completed" });
     expect(linkOpportunity).toHaveBeenCalledWith("enr-9", "opp-1");
   });
 
   it("surfaces refusals (e.g. an opted-out address) and never links", async () => {
-    const linkOpportunity = vi.fn(async () => {});
+    const linkOpportunity = vi.fn(async () => "active");
     await expect(enrolLeadInSequence({ execute: async () => { throw new Error("This address has opted out"); }, linkOpportunity }, input)).rejects.toThrow("opted out");
     expect(linkOpportunity).not.toHaveBeenCalled();
   });
 
   it("refuses a missing start date or an unconfirmed enrolment", async () => {
-    const deps = { execute: async () => ({}), linkOpportunity: async () => {} };
+    const deps = { execute: async () => ({}), linkOpportunity: async () => "active" };
     await expect(enrolLeadInSequence(deps, { ...input, startOn: "" })).rejects.toThrow(/start date/);
     await expect(enrolLeadInSequence(deps, input)).rejects.toThrow(/did not confirm/);
   });
