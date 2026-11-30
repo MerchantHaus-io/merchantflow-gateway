@@ -80,6 +80,13 @@ describe("enrolLeadInSequence", () => {
   });
 });
 
+describe("intro-skip flag failure", () => {
+  it("reports a flag failure without failing the enrolment", async () => {
+    const result = await enrolLeadInSequence({ execute: async () => ({ enrollment_id: "enr-1" }), linkOpportunity: async () => "active", flagIntroTouches: async () => { throw new Error("rls"); } }, { ...input, introSent: true });
+    expect(result).toEqual({ enrollmentId: "enr-1", alreadyEnrolled: false, status: "active", introSkipFailed: "rls" });
+  });
+});
+
 describe("Lead Intake intro hand-off helpers", () => {
   it("auto-skips only the leading run of flagged pending touches", async () => {
     const { flaggedTouchesToSkip, LEAD_INTAKE_INTRO_NOTE } = await import("../../supabase/functions/_shared/outreach-policy");

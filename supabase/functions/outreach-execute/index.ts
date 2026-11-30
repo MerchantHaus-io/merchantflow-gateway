@@ -1,6 +1,6 @@
 import { z } from 'npm:zod@3';
 import { outreachSession, enrollmentFor, activeAssignee, OutreachError, json, corsHeaders, type OutreachSession } from '../_shared/outreach-session.ts';
-import { emailIssue, canSend, publicHttps, outreachWindow, manualOutcomeIssue, contactMailSearch, flaggedTouchesToSkip } from '../_shared/outreach-policy.ts';
+import { emailIssue, canSend, publicHttps, outreachWindow, manualOutcomeIssue, contactMailSearch, flaggedTouchesToSkip, LEAD_INTAKE_INTRO_FLAG } from '../_shared/outreach-policy.ts';
 import { normalizeImport } from '../_shared/outreach-import.ts';
 import { complianceFooterHtml, listUnsubscribe } from '../_shared/outreach-compliance.ts';
 import { isAddressSuppressed, isUnsubscribeRequest, isUniqueViolation, normalizeOutreachEmail } from '../_shared/outreach-suppression.ts';
@@ -154,6 +154,12 @@ Deno.serve(async req => {
         const { error: skipError } = await s.db.from('outreach_touches').update({ status: 'skipped' }).eq('id', id).eq('tenant_id', s.tenant).eq('status', 'pending');
         if (skipError) { console.error('outreach-execute: auto-skip failed', id, skipError.message); break; }
       }
+      // Best-effort reply check after every manual step, so a reply or opt-out (including one to
+      // the Lead Intake intro, which has no sequence email to trigger detection) stops the next
+      // call or LinkedIn step instead of waiting for the next sequence email. Never fails the touch.
+      let replied = false;
+      try { replied = await detectReply(s, enrollment, contact, await gmail(s, enrollment.assigned_user_id)); }
+      catch (e) { console.warn('outreach-execute: reply check after complete skipped:', e instanceof Error ? e.message : e); }
       // Log the completed call / LinkedIn touch on the account record, as 'send' does for emails. Never fail the touch.
       if (contact.opportunity_id) {
         const { data: opportunity } = await s.db.from('opportunities').select('account_id').eq('id', contact.opportunity_id).eq('tenant_id', s.tenant).maybeSingle();
@@ -162,10 +168,10 @@ Deno.serve(async req => {
           const repNotes = body.notes.split('\n').filter((line: string) => !/^[A-Z][a-z]{2} \d{1,2}, \d{1,2}:\d{2}\s?(AM|PM) CT — (Skipped|Snoozed): /.test(line.trim())).join('\n').trim();
           const activityNotes = [repNotes, body.reply.trim() ? `Reply (verbatim): ${body.reply.trim()}` : ''].filter(Boolean).join('\n\n') || null;
           const { error: logError } = await s.db.from('client_interactions').insert({ tenant_id: s.tenant, account_id: opportunity.account_id, interaction_type: isCall ? 'call' : 'note', channel: isCall ? 'phone' : 'linkedin', subject: `Touch ${touch.touch_number}/12 · ${touch.title || (isCall ? 'Call' : 'LinkedIn')}`, notes: activityNotes, outcome: body.outcome, contact_email: contact.email, contact_name: contactName(contact), contact_phone: contact.direct_phone || contact.mobile_phone || contact.phone || null, created_by: s.user.id, created_by_email: s.user.email || null, status: 'resolved' });
-          if (logError) return json({ success: true, warning: 'Touch completed; account interaction logging needs attention' });
+          if (logError) return json({ success: true, replied, warning: 'Touch completed; account interaction logging needs attention' });
         }
       }
-      return json({ success: true });
+      return json({ success: true, replied });
     }
     const mail = await gmail(s, enrollment.assigned_user_id);
     if (await detectReply(s, enrollment, contact, mail)) return json({ replied: true, message: 'A reply was received; remaining outreach has stopped' });
@@ -175,6 +181,11 @@ Deno.serve(async req => {
     if (touch.status === 'completed') return json({ success: true, already_sent: true });
     const { count, error: orderError } = await s.db.from('outreach_touches').select('id', { count: 'exact', head: true }).eq('enrollment_id', enrollment.id).eq('tenant_id', s.tenant).lt('touch_number', touch.touch_number).not('status', 'in', '(completed,skipped)'); check(orderError);
     if (!canSend(enrollment, contact, s.user.id, Boolean(count)) || touch.status !== 'pending') throw new OutreachError('Only the assignee can send the next active touch', 403);
+    // Lead Intake already sent this lead an intro: never send the sequence's own intro/bump. Skip it instead.
+    if ((touch.notes || '').startsWith(LEAD_INTAKE_INTRO_FLAG)) {
+      const { error: skipError } = await s.db.from('outreach_touches').update({ status: 'skipped' }).eq('id', touch.id).eq('tenant_id', s.tenant).eq('status', 'pending'); check(skipError);
+      return json({ skipped: true, message: 'Lead Intake already sent the intro, so this email was skipped' });
+    }
     const issue = emailIssue(body.subject, body.draft_text); if (issue) throw new OutreachError(issue);
     if (new Date(touch.due_at).getTime() > Date.now()) throw new OutreachError('This touch is not due yet');
     const capeDate = new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Johannesburg', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());

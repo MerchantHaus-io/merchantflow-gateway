@@ -83,12 +83,18 @@ export function enrolPayload(input: EnrolLeadInput): Record<string, unknown> {
  * Enrols the lead and links it to the lead's deal, so sequence activity is logged
  * on the deal and the sequence shows "Open deal" instead of "Create deal".
  */
-export async function enrolLeadInSequence(deps: EnrolLeadDeps, input: EnrolLeadInput): Promise<{ enrollmentId: string; alreadyEnrolled: boolean; status: string }> {
+export async function enrolLeadInSequence(deps: EnrolLeadDeps, input: EnrolLeadInput): Promise<{ enrollmentId: string; alreadyEnrolled: boolean; status: string; introSkipFailed?: string }> {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(input.startOn)) throw new Error("Choose a sequence start date");
   const result = await deps.execute(enrolPayload(input));
   if (!result?.enrollment_id) throw new Error("The sequence did not confirm the enrolment");
   const status = await deps.linkOpportunity(result.enrollment_id, input.opportunityId);
-  // Only a fresh enrolment: never rewrite touches of a sequence already under way.
-  if (input.introSent && !result.existing) await deps.flagIntroTouches(result.enrollment_id);
-  return { enrollmentId: result.enrollment_id, alreadyEnrolled: !!result.existing, status };
+  // Only a fresh enrolment: never rewrite touches of a sequence already under way. The
+  // enrolment itself has succeeded at this point, so a flag failure is reported, not thrown
+  // (re-enrolling would return "existing" and never flag, letting a second intro go out).
+  let introSkipFailed: string | undefined;
+  if (input.introSent && !result.existing) {
+    try { await deps.flagIntroTouches(result.enrollment_id); }
+    catch (e) { introSkipFailed = e instanceof Error ? e.message : "unknown error"; }
+  }
+  return { enrollmentId: result.enrollment_id, alreadyEnrolled: !!result.existing, status, ...(introSkipFailed ? { introSkipFailed } : {}) };
 }

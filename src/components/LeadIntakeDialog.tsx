@@ -36,11 +36,20 @@ async function outreachExecute(body: Record<string, unknown>) {
   return data as { enrollment_id?: string; existing?: boolean };
 }
 
-/** Marks the sequence's intro + bump (touches 2 and 5) to be skipped automatically: Lead Intake already sent the intro. */
-async function flagIntroTouches(enrollmentId: string) {
+/**
+ * Marks the sequence's intro + bump (touches 2 and 5) to be skipped automatically, since
+ * Lead Intake already sent the intro, and points the touch 3 voicemail at that intro.
+ * The flag lives in the touch notes (LEAD_INTAKE_INTRO_FLAG prefix): a rep who rewrites
+ * those notes removes it, and outreach-execute also refuses to send a flagged touch.
+ */
+async function flagIntroTouches(enrollmentId: string, introSubject: string) {
   const { error } = await supabase.from("outreach_touches").update({ notes: LEAD_INTAKE_INTRO_NOTE })
     .eq("enrollment_id", enrollmentId).in("touch_number", [...LEAD_INTAKE_INTRO_TOUCHES]).eq("status", "pending");
   if (error) throw new Error(error.message);
+  const { error: voicemailError } = await supabase.from("outreach_touches")
+    .update({ notes: `Voicemail: point to the intro email "${introSubject}" sent from sales@ (the sequence's own intro is skipped).` })
+    .eq("enrollment_id", enrollmentId).eq("touch_number", 3).eq("status", "pending");
+  if (voicemailError) throw new Error(voicemailError.message);
 }
 
 /** Links the enrolment's outreach contact to the lead's deal (activity logging, "Open deal"). */
@@ -348,10 +357,12 @@ export function LeadIntakeDialog({ open, onOpenChange, onSaved }: LeadIntakeDial
     if (seqEnabled && seqId && opportunityId && user?.id) {
       const sequence = sequences.find(s => s.id === seqId)?.name || "the sequence";
       try {
-        const { alreadyEnrolled, status } = await enrolLeadInSequence({ execute: outreachExecute, linkOpportunity, flagIntroTouches }, {
+        const introSubject = form.email_subject.trim();
+        const { alreadyEnrolled, status, introSkipFailed } = await enrolLeadInSequence({ execute: outreachExecute, linkOpportunity, flagIntroTouches: id => flagIntroTouches(id, introSubject) }, {
           campaignId: seqId, assignedUserId: user.id, startOn: seqStart, timezone: seqTimezone, form, opportunityId, introSent: mode === "send",
         });
-        if (!alreadyEnrolled) toast.success(`${email} added to ${sequence}, starting ${seqStart}`);
+        if (introSkipFailed) toast.warning(`${email} added to ${sequence}, but its own intro email is not set to skip (${introSkipFailed}). Skip touches 2 and 5 by hand.`);
+        else if (!alreadyEnrolled) toast.success(`${email} added to ${sequence}, starting ${seqStart}`);
         else if (status === "active" || status === "paused") toast.info(`${email} is already in ${sequence} (${status})`);
         else toast.warning(`${email} already went through ${sequence} (${status}); they were not re-enrolled`);
       } catch (e) {
@@ -525,7 +536,7 @@ export function LeadIntakeDialog({ open, onOpenChange, onSaved }: LeadIntakeDial
                   <span id="lead-seq-help" className="block text-xs text-muted-foreground">
                     {sequences.length === 0
                       ? "Create a sequence on Outreach Sequences first."
-                      : "Enrols them in a 12-touch sequence assigned to you. If you send the intro, the sequence skips its own intro email. Any reply to you, including to the intro, stops it."}
+                      : "Enrols them in a 12-touch sequence assigned to you. If you send the intro, the sequence skips its own intro email. Replies to you, including to the intro, stop it: the inbox is checked before each step."}
                   </span>
                 </span>
               </label>
