@@ -68,22 +68,29 @@
     {
       "idx": 9,
       "version": "7",
-      "when": 1796035000000,
-      "tag": "0009_outreach_meeting_booked_stops_cadence",
+      "when": 1796050214030,
+      "tag": "0009_apply_pending_0008",
       "breakpoints": true
     },
     {
       "idx": 10,
       "version": "7",
-      "when": 1796100000000,
-      "tag": "0010_user_roles_table_grants",
+      "when": 1796060000000,
+      "tag": "0010_outreach_meeting_booked_stops_cadence",
       "breakpoints": true
     },
     {
       "idx": 11,
       "version": "7",
+      "when": 1796100000000,
+      "tag": "0011_user_roles_table_grants",
+      "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
       "when": 1796100060000,
-      "tag": "0011_suppression_stops_live_cadences",
+      "tag": "0012_suppression_stops_live_cadences",
       "breakpoints": true
     }
   ]

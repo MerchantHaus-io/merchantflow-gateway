@@ -1,8 +1,9 @@
 import { z } from 'npm:zod@3';
 import { outreachSession, enrollmentFor, activeAssignee, OutreachError, json, corsHeaders, type OutreachSession } from '../_shared/outreach-session.ts';
-import { emailIssue, canSend, publicHttps, outreachWindow, manualOutcomeIssue, contactMailSearch } from '../_shared/outreach-policy.ts';
+import { emailIssue, canSend, publicHttps, outreachWindow, manualOutcomeIssue, contactMailSearch, flaggedTouchesToSkip, LEAD_INTAKE_INTRO_FLAG } from '../_shared/outreach-policy.ts';
 import { normalizeImport } from '../_shared/outreach-import.ts';
 import { complianceFooterHtml, listUnsubscribe } from '../_shared/outreach-compliance.ts';
+import { isAddressSuppressed, isUnsubscribeRequest, isUniqueViolation, normalizeOutreachEmail } from '../_shared/outreach-suppression.ts';
 
 const uuid = z.string().uuid();
 const address = z.string().trim().email().max(254);
@@ -12,7 +13,7 @@ const RequestSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('enroll'), campaign_id: uuid, contact_id: uuid.optional(), assigned_user_id: uuid, start_on: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), timezone: z.string().max(80), website: z.string().max(2048).optional(), linkedin: z.string().max(2048).optional(), import_data: z.record(z.string().max(5000)).optional(), contact: z.object({ email: address, first_name: z.string().max(100), last_name: z.string().max(100), company: z.string().max(200), phone: z.string().max(40) }).optional() }),
   z.object({ action: z.literal('send'), enrollment_id: uuid, touch_id: uuid, subject: z.string().trim().min(1).max(200), draft_text: text }),
   z.object({ action: z.literal('check_replies'), enrollment_id: uuid }),
-  z.object({ action: z.literal('complete'), enrollment_id: uuid, touch_id: uuid, outcome: z.enum(['no_answer', 'voicemail', 'connected', 'meeting_booked', 'positive', 'maybe', 'not_interested', 'replied']), notes: text, reply: text, provider_ref: z.string().max(200) }),
+  z.object({ action: z.literal('complete'), enrollment_id: uuid, touch_id: uuid, outcome: z.enum(['connection_requested', 'no_answer', 'voicemail', 'connected', 'meeting_booked', 'positive', 'maybe', 'not_interested', 'replied']), notes: text, reply: text, provider_ref: z.string().max(200) }),
   z.object({ action: z.literal('handoff'), enrollment_id: uuid, recipient_id: uuid, reply: text.min(1) }),
 ]);
 function check(error: { message: string } | null) { if (error) throw new OutreachError(error.message); }
@@ -45,17 +46,34 @@ async function gmail(s: OutreachSession, userId: string) {
   return { call, email: member.email };
 }
 async function detectReply(s: OutreachSession, enrollment: { id: string; created_at?: string | null }, contact: { id: string; email: string }, mail: Awaited<ReturnType<typeof gmail>>) {
+  // Stops the contact on a reply. An unsubscribe reply is recorded on the suppression
+  // list FIRST (so its reason is 'unsubscribe', not the opt-out trigger's 'manual'),
+  // then the contact is opted out rather than marked replied.
+  const isOptOut = (message: GmailMessage) => isUnsubscribeRequest(message.payload?.headers?.find(h => h.name.toLowerCase() === 'subject')?.value || null, message.snippet || null);
+  const stop = async (message: GmailMessage, fallbackSnippet: string) => {
+    const optOut = isOptOut(message);
+    if (optOut) {
+      const email = normalizeOutreachEmail(contact.email);
+      if (email) {
+        const { error: suppressError } = await s.admin.from('outreach_suppressions').insert({ tenant_id: s.tenant, email, reason: 'unsubscribe', source: 'reply_detect' });
+        if (suppressError && !isUniqueViolation(suppressError)) check(suppressError);
+      }
+    }
+    const { error: stopped } = await s.db.from('outreach_contacts').update({ status: optOut ? 'opted_out' : 'replied', replied_at: new Date().toISOString(), reply_snippet: message.snippet || fallbackSnippet }).eq('id', contact.id).eq('tenant_id', s.tenant); check(stopped);
+  };
   const { data: sent, error } = await s.db.from('outreach_touches').select('provider_thread_id').eq('enrollment_id', enrollment.id).eq('tenant_id', s.tenant).eq('status', 'completed').eq('channel', 'email'); check(error);
   const threads = [...new Set((sent || []).map(t => t.provider_thread_id).filter(Boolean))];
   for (const thread of threads) {
     const result = await mail.call(`threads/${encodeURIComponent(String(thread))}?format=metadata`);
-    const reply = result.messages?.find(m => {
+    const fromContact = (result.messages || []).filter(m => {
       const from = m.payload?.headers?.find(h => h.name.toLowerCase() === 'from')?.value || '';
       const parsed = (from.match(/<([^>]+)>/)?.[1] || from).trim().toLowerCase();
       return parsed === contact.email.toLowerCase();
     });
+    // Any opt-out among the contact's messages in the thread wins; otherwise the first reply, as before.
+    const reply = fromContact.find(isOptOut) || fromContact[0];
     if (reply) {
-      const { error: stopped } = await s.db.from('outreach_contacts').update({ status: 'replied', replied_at: new Date().toISOString(), reply_snippet: reply.snippet || 'Reply received in Google email' }).eq('id', contact.id).eq('tenant_id', s.tenant); check(stopped);
+      await stop(reply, 'Reply received in Google email');
       return true;
     }
   }
@@ -67,7 +85,7 @@ async function detectReply(s: OutreachSession, enrollment: { id: string; created
     const first = found.messages?.[0];
     if (first) {
       const message = await mail.call(`messages/${encodeURIComponent(first.id)}?format=metadata`);
-      const { error: stopped } = await s.db.from('outreach_contacts').update({ status: 'replied', replied_at: new Date().toISOString(), reply_snippet: message.snippet || 'Message received from contact in Google email' }).eq('id', contact.id).eq('tenant_id', s.tenant); check(stopped);
+      await stop(message, 'Message received from contact in Google email');
       return true;
     }
   }
@@ -102,12 +120,16 @@ Deno.serve(async req => {
         const { data: duplicate } = await s.db.from('outreach_contacts').select('id').eq('campaign_id', campaign.id).eq('tenant_id', s.tenant).ilike('email', body.contact.email).limit(1);
         contactId = duplicate?.[0]?.id;
         if (!contactId) {
+          if (await isAddressSuppressed(s.admin, s.tenant, body.contact.email)) throw new OutreachError('This address has opted out of outreach and cannot be enrolled', 409);
           const { data, error } = await s.db.from('outreach_contacts').insert({ ...body.contact, ...imported?.contact, email: body.contact.email.toLowerCase(), campaign_id: campaign.id, tenant_id: s.tenant }).select('id').single(); check(error); contactId = data?.id;
         }
       }
       if (!contactId) throw new OutreachError('Contact could not be saved');
       const { data: existing } = await s.db.from('outreach_enrollments').select('id').eq('contact_id', contactId).eq('tenant_id', s.tenant).maybeSingle();
       if (existing) return json({ enrollment_id: existing.id, existing: true });
+      const { data: enrollee, error: enrolleeError } = await s.db.from('outreach_contacts').select('email').eq('id', contactId).eq('tenant_id', s.tenant).maybeSingle(); check(enrolleeError);
+      if (!enrollee) throw new OutreachError('Contact not found', 404);
+      if (await isAddressSuppressed(s.admin, s.tenant, enrollee.email)) throw new OutreachError('This address has opted out of outreach and cannot be enrolled', 409);
       const { data, error } = await s.db.from('outreach_enrollments').insert({ tenant_id: s.tenant, campaign_id: campaign.id, contact_id: contactId, assigned_user_id: member.user_id, assigned_email: member.email, start_on: body.start_on, contact_timezone: body.timezone, website_url: imported?.contact.website_url || body.website || null, linkedin_url: imported?.contact.linkedin_url || body.linkedin || null }).select('id').single(); check(error);
       return json({ enrollment_id: data?.id });
     }
@@ -126,6 +148,18 @@ Deno.serve(async req => {
       const outcomeIssue = manualOutcomeIssue(touch.touch_number, body.outcome, body.reply);
       if (outcomeIssue) throw new OutreachError(outcomeIssue);
       const { error } = await s.db.from('outreach_touches').update({ status: 'completed', outcome: body.outcome, notes: body.notes, reply_word_for_word: body.reply || null, provider_message_id: body.provider_ref || null }).eq('id', touch.id).eq('tenant_id', s.tenant); check(error);
+      // Skip any following touches Lead Intake flagged (its intro replaced touches 2/5). Never fail the completion.
+      const { data: remaining } = await s.db.from('outreach_touches').select('id,touch_number,status,notes').eq('enrollment_id', enrollment.id).eq('tenant_id', s.tenant);
+      for (const id of flaggedTouchesToSkip(remaining || [])) {
+        const { error: skipError } = await s.db.from('outreach_touches').update({ status: 'skipped' }).eq('id', id).eq('tenant_id', s.tenant).eq('status', 'pending');
+        if (skipError) { console.error('outreach-execute: auto-skip failed', id, skipError.message); break; }
+      }
+      // Best-effort reply check after every manual step, so a reply or opt-out (including one to
+      // the Lead Intake intro, which has no sequence email to trigger detection) stops the next
+      // call or LinkedIn step instead of waiting for the next sequence email. Never fails the touch.
+      let replied = false;
+      try { replied = await detectReply(s, enrollment, contact, await gmail(s, enrollment.assigned_user_id)); }
+      catch (e) { console.warn('outreach-execute: reply check after complete skipped:', e instanceof Error ? e.message : e); }
       // Log the completed call / LinkedIn touch on the account record, as 'send' does for emails. Never fail the touch.
       if (contact.opportunity_id) {
         const { data: opportunity } = await s.db.from('opportunities').select('account_id').eq('id', contact.opportunity_id).eq('tenant_id', s.tenant).maybeSingle();
@@ -134,10 +168,10 @@ Deno.serve(async req => {
           const repNotes = body.notes.split('\n').filter((line: string) => !/^[A-Z][a-z]{2} \d{1,2}, \d{1,2}:\d{2}\s?(AM|PM) CT — (Skipped|Snoozed): /.test(line.trim())).join('\n').trim();
           const activityNotes = [repNotes, body.reply.trim() ? `Reply (verbatim): ${body.reply.trim()}` : ''].filter(Boolean).join('\n\n') || null;
           const { error: logError } = await s.db.from('client_interactions').insert({ tenant_id: s.tenant, account_id: opportunity.account_id, interaction_type: isCall ? 'call' : 'note', channel: isCall ? 'phone' : 'linkedin', subject: `Touch ${touch.touch_number}/12 · ${touch.title || (isCall ? 'Call' : 'LinkedIn')}`, notes: activityNotes, outcome: body.outcome, contact_email: contact.email, contact_name: contactName(contact), contact_phone: contact.direct_phone || contact.mobile_phone || contact.phone || null, created_by: s.user.id, created_by_email: s.user.email || null, status: 'resolved' });
-          if (logError) return json({ success: true, warning: 'Touch completed; account interaction logging needs attention' });
+          if (logError) return json({ success: true, replied, warning: 'Touch completed; account interaction logging needs attention' });
         }
       }
-      return json({ success: true });
+      return json({ success: true, replied });
     }
     const mail = await gmail(s, enrollment.assigned_user_id);
     if (await detectReply(s, enrollment, contact, mail)) return json({ replied: true, message: 'A reply was received; remaining outreach has stopped' });
@@ -147,6 +181,11 @@ Deno.serve(async req => {
     if (touch.status === 'completed') return json({ success: true, already_sent: true });
     const { count, error: orderError } = await s.db.from('outreach_touches').select('id', { count: 'exact', head: true }).eq('enrollment_id', enrollment.id).eq('tenant_id', s.tenant).lt('touch_number', touch.touch_number).not('status', 'in', '(completed,skipped)'); check(orderError);
     if (!canSend(enrollment, contact, s.user.id, Boolean(count)) || touch.status !== 'pending') throw new OutreachError('Only the assignee can send the next active touch', 403);
+    // Lead Intake already sent this lead an intro: never send the sequence's own intro/bump. Skip it instead.
+    if ((touch.notes || '').startsWith(LEAD_INTAKE_INTRO_FLAG)) {
+      const { error: skipError } = await s.db.from('outreach_touches').update({ status: 'skipped' }).eq('id', touch.id).eq('tenant_id', s.tenant).eq('status', 'pending'); check(skipError);
+      return json({ skipped: true, message: 'Lead Intake already sent the intro, so this email was skipped' });
+    }
     const issue = emailIssue(body.subject, body.draft_text); if (issue) throw new OutreachError(issue);
     if (new Date(touch.due_at).getTime() > Date.now()) throw new OutreachError('This touch is not due yet');
     const capeDate = new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Johannesburg', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
@@ -183,6 +222,7 @@ Deno.serve(async req => {
       // Re-read suppression and replies immediately before provider delivery.
       const fresh = await enrollmentFor(s, enrollment.id);
       if (!canSend(fresh.enrollment, fresh.contact, s.user.id, false) || await detectReply(s, fresh.enrollment, fresh.contact, mail)) throw new OutreachError('Contact replied or outreach stopped', 409);
+      if (await isAddressSuppressed(s.admin, s.tenant, fresh.contact.email)) throw new OutreachError('This address has opted out of outreach and cannot be emailed', 409);
       ref = prior?.payload?.headers?.find(h => h.name.toLowerCase() === 'message-id')?.value;
       if (prior && !ref) throw new OutreachError('Original message threading reference is missing', 409);
     } catch (preSend) { await releaseClaim(); throw preSend; }

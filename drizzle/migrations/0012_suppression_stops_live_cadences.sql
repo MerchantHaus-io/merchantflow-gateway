@@ -26,7 +26,7 @@
 --   * no backfill: production had 0 suppressions on 30 Nov 2026, so no existing
 --     suppression has a live cadence to stop.
 -- Re-runnable: CREATE OR REPLACE FUNCTION and DROP TRIGGER IF EXISTS. Independent of
--- 0008-0010; numbered after them only to keep the chain linear.
+-- 0008-0011; numbered after them only to keep the chain linear.
 
 CREATE OR REPLACE FUNCTION public.outreach_suppression_opt_out_contacts()
 RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path=public AS $$

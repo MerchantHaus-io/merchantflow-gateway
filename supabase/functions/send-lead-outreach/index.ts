@@ -10,7 +10,8 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
 import { requireRole } from "../_shared/require-auth.ts";
 import { escapeHtml } from "../_shared/email-layout.ts";
 import { isBlockedRecipient } from "../_shared/blocked-emails.ts";
-import { complianceFooterText, listUnsubscribe, withComplianceFooterHtml } from "../_shared/outreach-compliance.ts";
+import { complianceFooterText, listUnsubscribeAll, repFirstReplyTo, withComplianceFooterHtml } from "../_shared/outreach-compliance.ts";
+import { isAddressSuppressed } from "../_shared/outreach-suppression.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -85,10 +86,38 @@ serve(async (req) => {
     const contactEmail = String((opp as { contact?: { email?: string } }).contact?.email ?? "").trim().toLowerCase();
     if (contactEmail !== to) return json({ error: "The address doesn't match the lead's contact." }, 400);
 
+    // Honour the organisation's suppression list and any hard bounce before sending.
+    // Fail closed: without a tenant, or if either lookup errors, nothing is sent.
+    const tenantId = (opp as { tenant_id?: string | null }).tenant_id ?? null;
+    if (!tenantId) return json({ error: "Lead has no organisation; cannot check the suppression list." }, 500);
+    let suppressed: boolean;
+    try {
+      suppressed = await isAddressSuppressed(admin, tenantId, to);
+    } catch (e) {
+      console.error("send-lead-outreach suppression check failed:", e);
+      return json({ error: "Could not check the suppression list; nothing was sent." }, 500);
+    }
+    if (suppressed) return json({ error: "Recipient has opted out of outreach and cannot be emailed", code: "recipient_suppressed" }, 409);
+    const { data: bounced, error: bouncedErr } = await admin
+      .from("outreach_contacts")
+      .select("id")
+      .eq("tenant_id", tenantId)
+      .ilike("email", to.replace(/[\\%_]/g, (c) => `\\${c}`))
+      .eq("status", "bounced")
+      .limit(1);
+    if (bouncedErr) {
+      console.error("send-lead-outreach bounce check failed:", bouncedErr);
+      return json({ error: "Could not check for previous bounces; nothing was sent." }, 500);
+    }
+    if (bounced && bounced.length > 0) return json({ error: "This address has hard-bounced before and cannot be emailed", code: "recipient_bounced" }, 409);
+
+    // Replies and unsubscribes reach the sending rep's Gmail as well as sales@, so a
+    // follow-up sequence assigned to that rep detects and stops on them automatically.
+    const replyTo = repFirstReplyTo(user?.email, REPLY_TO);
     const resp = await fetch("https://api.resend.com/emails", {
       method: "POST",
       headers: { Authorization: `Bearer ${RESEND_API_KEY}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ from: FROM, to: [to], reply_to: REPLY_TO, subject, html: withComplianceFooterHtml(textToHtml(text)), text: `${text}\n\n${complianceFooterText()}`, headers: { "List-Unsubscribe": listUnsubscribe(REPLY_TO) } }),
+      body: JSON.stringify({ from: FROM, to: [to], reply_to: replyTo, subject, html: withComplianceFooterHtml(textToHtml(text)), text: `${text}\n\n${complianceFooterText()}`, headers: { "List-Unsubscribe": listUnsubscribeAll(replyTo) } }),
     });
     const result = await resp.json().catch(() => ({}));
 

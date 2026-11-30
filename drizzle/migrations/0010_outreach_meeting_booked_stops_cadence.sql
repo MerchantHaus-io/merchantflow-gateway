@@ -9,8 +9,9 @@
 -- Verified in production on 30 Nov 2026 (read-only) before writing this:
 --   * live outreach_finish_enrollment() prosrc md5 d3afe245... equals the 0002 body, which
 --     is reproduced below verbatim except for 'meeting_booked' in the stop list.
---   * 129 enrolments, all active, and no completed touches, so no cadence already holds a
---     meeting_booked touch: nothing to backfill.
+--   * 129 enrolments, all active; re-checked 15:10 UTC: 1 completed touch, none with
+--     meeting_booked, so no live cadence holds one: nothing to backfill.
+--   * Numbered 0010: main's 0009 is Lovable's no-op 0009_apply_pending_0008.
 -- 'connected' deliberately still does not stop the cadence.
 -- CREATE OR REPLACE keeps the existing grants (REVOKEd from PUBLIC/anon/authenticated in 0001).
 
