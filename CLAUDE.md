@@ -137,10 +137,10 @@ back after editing them.
 
 | Check | Current state | As of |
 |---|---|---|
-| `npx tsc --noEmit -p tsconfig.app.json` | silent | 4 Sep 2026 |
-| `npm run lint` | **0 errors**, 323 warnings | 24 Nov 2026 |
-| `npx vitest run` | 413 passing, 33 files | 24 Nov 2026 |
-| `npm run build` | succeeds; chunk-size warnings are expected | 4 Sep 2026 |
+| `npx tsc --noEmit -p tsconfig.app.json` | silent | 30 Nov 2026 |
+| `npm run lint` | **0 errors**, 314 warnings | 30 Nov 2026 |
+| `npx vitest run` | 503 passing, 36 files | 30 Nov 2026 |
+| `npm run build` | succeeds; chunk-size warnings are expected | 30 Nov 2026 |
 
 A rise in the lint **error** count is a regression. Inherited warnings are not.
 
@@ -166,6 +166,9 @@ unrelated commits; `npx eslint` on the changed files reports zero.
 Re-dated 24 Nov 2026 at 413 / 33 and 323 warnings: the outreach cadence revamp
 (PR #142, the AI logic work after it) added the outreach queue, activity,
 analytics, research and draft-check test files. Every test passes.
+
+Re-dated 30 Nov 2026 on `main` at `30dc5f6`: 503 / 36 and 314 warnings — moved by the
+outreach suppression and cadence work in PRs #145–#149.
 
 **The error row went to 1 and back to 0, and the reason is worth keeping.**
 `src/integrations/supabase/previewAuthStorage.ts:38` tripped `prefer-const`

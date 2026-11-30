@@ -86,9 +86,24 @@ Being liked is not your job.
   > you: return FAIL with "gate requires a write to production" and let a human
   > run it.
   >
-  > Note the Supabase MCP in this session points at a **different** project
-  > (`cuqjaddtmkotgvfsgcol`) and is not this app's database. Do not use it to
-  > verify anything about this app and do not report its results as evidence.
+  > Do not use the Supabase MCP (`mcp__Supabase__*`) to verify anything about
+  > this app, and do not report its results as evidence. Its project ref,
+  > `cuqjaddtmkotgvfsgcol`, **is** this app's database (see CLAUDE.md, "Do not
+  > reason from the Supabase row's failure") — the connector is simply
+  > permission-denied on every call, so it cannot answer. A denial from it is
+  > not evidence that a table, policy or migration is absent.
+
+  **If `mcp__Lovable__query_database` is not in your tool list, say so — do
+  not skip the check.** This has happened: in the 24 Nov 2026
+  outreach-suppression session the connector was registered under a different
+  name, so it was missing from this agent's tools and the production checks
+  could not run. When that happens, return the gate as `FAIL — gate not
+  executable: production database connector unavailable to the critic` and
+  list the exact SELECTs the gate needs. The orchestrator must then run those
+  SELECTs itself, with whatever name the connector is registered under, and
+  record the results against the gate. **Production checks are never silently
+  skipped** — a gate whose SELECTs nobody ran has not passed, however clean
+  the code reads.
 
 - **Verify column names before you build a gate on them.** The 2A gate shipped
   joining `tasks.opportunity_id`, which does not exist — the real column is
