@@ -81,11 +81,13 @@ async function detectReply(s: OutreachSession, enrollment: { id: string; created
   // mailto, which starts a new thread) also stops outreach.
   const query = contactMailSearch(contact.email, enrollment.created_at);
   if (query) {
-    const found = await mail.call(`messages?q=${encodeURIComponent(query)}&maxResults=1`);
-    const first = found.messages?.[0];
-    if (first) {
-      const message = await mail.call(`messages/${encodeURIComponent(first.id)}?format=metadata`);
-      await stop(message, 'Message received from contact in Google email');
+    // Up to the 10 newest: an opt-out among them wins; otherwise the newest, as before.
+    const found = await mail.call(`messages?q=${encodeURIComponent(query)}&maxResults=10`);
+    const candidates = found.messages || [];
+    if (candidates.length) {
+      const messages: GmailMessage[] = [];
+      for (const candidate of candidates) messages.push(await mail.call(`messages/${encodeURIComponent(candidate.id)}?format=metadata`));
+      await stop(messages.find(isOptOut) || messages[0], 'Message received from contact in Google email');
       return true;
     }
   }

@@ -160,3 +160,22 @@ was created the same way in 0001 and is likely in the same state (not checked).
 **Where:** `drizzle/migrations/0001_outreach_twelve_touch_foundation.sql` (outreach_enrollments / outreach_touches grants)
 **Why not fixed:** outside the 0006 item; needs its own migration (REVOKE ALL then re-GRANT)
 **Severity:** real
+
+## 30 Nov 2026 — inbound opt-out item
+
+**What:** The CLAUDE.md baselines table is stale. Measured on this branch with
+the inbound opt-out change stashed: `npx vitest run` = 503 passing / 36 files
+(table says 413 / 33), `npm run lint` = 0 errors / 314 warnings (table says 323).
+Both moved on commits before this item; the item itself adds 32 tests (all in
+`src/lib/outreachSuppression.test.ts`) and 0 warnings.
+**Where:** `CLAUDE.md` -> "Baselines" table
+**Why not fixed:** edge-function-only session; re-dating CLAUDE.md is not this item
+**Severity:** cosmetic (but it will make a critic misread a regression)
+
+**What:** `resend-outreach-webhook` and `quo-webhook` fail OPEN when their
+secret is unset (`webhook-verify.ts` returns ok with reason "unconfigured"), and
+`support-inbound-email`'s own SUPPORT_INBOUND_SECRET check does the same. The new `outreach-inbound-optout` fails
+closed by checking the env var itself first; the shared helper was left alone.
+**Where:** `supabase/functions/_shared/webhook-verify.ts`
+**Why not fixed:** changing the shared helper would alter other live endpoints
+**Severity:** real if any of those secrets is unset in production

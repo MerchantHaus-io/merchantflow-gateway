@@ -163,3 +163,125 @@ export async function isAddressSuppressed(client: RpcClient, tenant: string | nu
 export function isUniqueViolation(error: unknown): boolean {
   return typeof error === 'object' && error !== null && (error as { code?: unknown }).code === '23505';
 }
+
+// ---------------------------------------------------------------------------
+// Inbound opt-out helpers (outreach-inbound-optout, outreach-optout-sweep).
+// ---------------------------------------------------------------------------
+
+/**
+ * Shared mailboxes that send outreach and receive opt-out replies for every
+ * organisation (send-lead-outreach's From / Reply-To / List-Unsubscribe mailto).
+ * Campaign from_email addresses are added to this at run time.
+ */
+export const OUTREACH_OPTOUT_MAILBOXES: readonly string[] = ['sales@merchanthaus.io'];
+
+/** Our own domain: never a contact, so never put on a suppression list. */
+const OWN_DOMAIN = '@merchanthaus.io';
+
+/**
+ * The address in a single mailbox header value: `"Name" <a@b>`, `Name <a@b>`,
+ * `<a@b>` or a bare `a@b` (a `mailto:` prefix is tolerated). Normalised with
+ * normalizeOutreachEmail; null when there is no single plausible address.
+ */
+export function parseMailboxAddress(header: string | null | undefined): string | null {
+  if (typeof header !== 'string') return null;
+  const angle = header.match(/<([^<>]*)>/);
+  const candidate = (angle ? angle[1] : header).trim().replace(/^mailto:/i, '');
+  if (!candidate || /[\s,;<>"()[\]]/.test(candidate)) return null;
+  const email = normalizeOutreachEmail(candidate);
+  if (!email) return null;
+  const at = email.indexOf('@');
+  if (at !== email.lastIndexOf('@') || at === email.length - 1) return null;
+  return email;
+}
+
+/**
+ * Every address in an address-list header (To / Cc / Delivered-To). Commas inside
+ * quotes or angle brackets do not split ("Doe, Jane" <jane@x.com>).
+ */
+export function parseAddressList(header: string | null | undefined): string[] {
+  if (typeof header !== 'string') return [];
+  const parts: string[] = [];
+  let current = '';
+  let quoted = false;
+  let angle = 0;
+  for (const ch of header) {
+    if (ch === '"') quoted = !quoted;
+    else if (!quoted && ch === '<') angle++;
+    else if (!quoted && ch === '>') angle = Math.max(0, angle - 1);
+    if ((ch === ',' || ch === ';') && !quoted && angle === 0) { parts.push(current); current = ''; continue; }
+    current += ch;
+  }
+  parts.push(current);
+  const out: string[] = [];
+  for (const part of parts) {
+    const email = parseMailboxAddress(part);
+    if (email && !out.includes(email)) out.push(email);
+  }
+  return out;
+}
+
+/**
+ * Who asked to opt out. Normally the From address. When From is one of our own
+ * mailboxes, the message came through a Google Group that rewrote From to the
+ * group address and put the real sender in Reply-To, so Reply-To is used instead.
+ * Never returns one of our mailboxes or any @merchanthaus.io address (a rep's own
+ * mail must not suppress a teammate); null when no external sender is found.
+ */
+export function optOutSender(from: string | null | undefined, replyTo: string | null | undefined, mailboxes: readonly string[]): string | null {
+  const own = new Set(mailboxes.map(m => normalizeOutreachEmail(m)).filter((m): m is string => Boolean(m)));
+  const isOurs = (address: string) => own.has(address) || address.endsWith(OWN_DOMAIN);
+  const sender = parseMailboxAddress(from);
+  if (!sender) return null;
+  const candidate = own.has(sender) ? parseMailboxAddress(replyTo) : sender;
+  if (!candidate || isOurs(candidate)) return null;
+  return candidate;
+}
+
+export type SuppressionInsertClient = {
+  from(table: string): { insert(row: Record<string, unknown>): PromiseLike<{ error: unknown }> };
+};
+
+/**
+ * Inserts an 'unsubscribe' suppression for the address. A unique violation means
+ * the address is already suppressed ('exists'), which is the outcome we wanted.
+ * A missing tenant or unusable address is 'invalid' (nothing written). Any other
+ * database error throws, so a webhook caller can return 500 and be retried.
+ * Call this BEFORE setting a contact to opted_out: the contact trigger inserts a
+ * 'manual' row ON CONFLICT DO NOTHING, which would otherwise win.
+ */
+export async function recordOptOut(client: SuppressionInsertClient, tenantId: string | null | undefined, email: unknown, source: string): Promise<'inserted' | 'exists' | 'invalid'> {
+  const normalized = normalizeOutreachEmail(email);
+  if (!tenantId || !normalized) return 'invalid';
+  const { error } = await client.from('outreach_suppressions').insert({ tenant_id: tenantId, email: normalized, reason: 'unsubscribe', source });
+  if (!error) return 'inserted';
+  if (isUniqueViolation(error)) return 'exists';
+  const message = typeof error === 'object' && error && 'message' in error ? String((error as { message: unknown }).message) : String(error);
+  throw new Error(`Suppression insert failed: ${message}`);
+}
+
+export type CampaignSender = { tenant_id: string; from_email: string | null };
+
+/**
+ * Which organisations an inbound opt-out applies to. `knownTenants` are the
+ * organisations where the sender is an outreach contact or a lead's contact.
+ *  - Sent to a shared mailbox (sales@): every organisation that knows the sender,
+ *    since send-lead-outreach mails leads of any organisation from it.
+ *  - Sent to a campaign's from_email: only organisations that own a campaign with
+ *    that from_email AND know the sender.
+ * Nothing else: an organisation is never inferred without the sender being its
+ * contact, and an empty result means the caller logs and skips.
+ */
+export function optOutTenants(input: { recipients: readonly string[]; sharedMailboxes: readonly string[]; campaignSenders: readonly CampaignSender[]; knownTenants: readonly string[] }): string[] {
+  const recipients = new Set(input.recipients.map(r => normalizeOutreachEmail(r)).filter((r): r is string => Boolean(r)));
+  const known = new Set(input.knownTenants.filter(Boolean));
+  const result = new Set<string>();
+  if (input.sharedMailboxes.some(m => { const n = normalizeOutreachEmail(m); return n !== null && recipients.has(n); })) {
+    for (const tenant of known) result.add(tenant);
+  }
+  for (const campaign of input.campaignSenders) {
+    const address = normalizeOutreachEmail(campaign.from_email);
+    if (address && recipients.has(address) && known.has(campaign.tenant_id)) result.add(campaign.tenant_id);
+  }
+  return [...result].sort();
+}

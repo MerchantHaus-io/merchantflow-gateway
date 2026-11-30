@@ -72,6 +72,14 @@ verify_jwt = true
 [functions.resend-outreach-webhook]
 verify_jwt = false
 
+# Resend inbound (email.received) opt-out webhook; Svix-signed, fails closed without RESEND_INBOUND_WEBHOOK_SECRET.
+[functions.outreach-inbound-optout]
+verify_jwt = false
+
+# Scheduled read-only Gmail opt-out sweep; cron secret or service role only (users get 403).
+[functions.outreach-optout-sweep]
+verify_jwt = true
+
 [functions.process-scheduled-campaigns]
 verify_jwt = true
 
