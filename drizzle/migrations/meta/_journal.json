@@ -59,10 +59,24 @@
       "breakpoints": true
     },
     {
+      "idx": 8,
+      "version": "7",
+      "when": 1795700000000,
+      "tag": "0008_outreach_table_grants",
+      "breakpoints": true
+    },
+    {
       "idx": 9,
       "version": "7",
-      "when": 1796047910072,
-      "tag": "0009_outreach_meeting_booked_stops_cadence",
+      "when": 1796050214030,
+      "tag": "0009_apply_pending_0008",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1796051633984,
+      "tag": "0010_outreach_meeting_booked_stops_cadence",
       "breakpoints": true
     }
   ]

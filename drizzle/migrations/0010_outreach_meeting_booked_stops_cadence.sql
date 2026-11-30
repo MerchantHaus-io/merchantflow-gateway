@@ -7,7 +7,7 @@
 -- `connected` is deliberately NOT added: a connected call is not a reply
 -- (user decision).
 --
--- Numbered 0009 because open PR #148 claims 0008.
+-- Numbered 0010: 0008 (table grants) and 0009 (apply pending 0008) landed first.
 --
 -- Body is copied verbatim from 0002_outreach_stop_after_assignment_changes.sql
 -- lines 22-32; the only change is 'meeting_booked' in the outcome IN list.
