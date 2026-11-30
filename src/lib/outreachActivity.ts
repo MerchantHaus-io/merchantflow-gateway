@@ -15,6 +15,7 @@ export type TimelineContact = Pick<Tables<'outreach_contacts'>, 'replied_at' | '
 const TOTAL_TOUCHES = 12;
 
 export const OUTCOME_LABELS: Record<string, string> = {
+  connection_requested: 'Connection request sent',
   no_answer: 'No answer',
   voicemail: 'Voicemail left',
   connected: 'Connected',

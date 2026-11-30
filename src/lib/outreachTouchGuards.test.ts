@@ -1,10 +1,11 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { manualOutcomeIssue } from '../../supabase/functions/_shared/outreach-policy';
+import { LEAD_INTAKE_INTRO_NOTE, manualOutcomeIssue } from '../../supabase/functions/_shared/outreach-policy';
 import {
   CALL_OUTCOME_OPTIONS, LINKEDIN_OUTCOME_OPTIONS, MANUAL_OUTCOMES, capeDate, capeDates, defaultOutcomeId, findOutcomeOption,
   formatSendWindow, inSendWindow, NOTES_MAX, outcomeNotesPrefixLength, isWeekday, nextSendWindow, outcomeIssue, outcomeNotes, replyReadsAsOptOut, threadParentIssue,
+  CONNECTION_REQUEST_OPTION, isLeadIntakeFlagged, outcomeOptions, windowBlocksSend,
   type ThreadTouchFields,
 } from './outreachTouchGuards';
 
@@ -71,6 +72,12 @@ describe('threadParentIssue', () => {
     expect(issue).toBe('Touch 2 was skipped, so there is no thread to reply in. Resume the cadence, then add a reason and Skip this touch.');
     expect(threadParentIssue(touch5, [parent({ status: 'skipped' })], 'active')).toContain('Skip this touch below');
   });
+  it('exempts a Lead Intake flagged touch: the server skips it before checking the thread', () => {
+    const flagged = { ...touch5, notes: LEAD_INTAKE_INTRO_NOTE };
+    expect(threadParentIssue(flagged, [parent({ status: 'skipped' })])).toBeNull();
+    expect(threadParentIssue(flagged, [])).toBeNull();
+    expect(threadParentIssue({ ...touch5, notes: 'rep note [lead-intake-intro]' }, [parent({ status: 'skipped' })])).toContain('was skipped');
+  });
   it('flags a missing parent', () => { expect(threadParentIssue(touch5, [])).toContain('Touch 2 is missing'); });
   it('flags a completed parent without message or thread id', () => {
     expect(threadParentIssue(touch5, [parent({ provider_message_id: null })])).toContain('no confirmed Gmail message');
@@ -82,6 +89,20 @@ describe('threadParentIssue', () => {
   });
   it('flags an unsent parent', () => {
     expect(threadParentIssue(touch5, [parent({ status: 'pending', provider_message_id: null, provider_thread_id: null })])).toContain('has not been sent');
+  });
+});
+
+describe('Lead Intake flagged touches and the send window', () => {
+  it('recognises the flag only at the start of the notes', () => {
+    expect(isLeadIntakeFlagged({ notes: LEAD_INTAKE_INTRO_NOTE })).toBe(true);
+    expect(isLeadIntakeFlagged({ notes: 'x ' + LEAD_INTAKE_INTRO_NOTE })).toBe(false);
+    expect(isLeadIntakeFlagged({ notes: null })).toBe(false);
+    expect(isLeadIntakeFlagged(undefined)).toBe(false);
+  });
+  it('the closed window blocks ordinary touches but not flagged ones', () => {
+    expect(windowBlocksSend({ notes: null }, false)).toBe(true);
+    expect(windowBlocksSend({ notes: LEAD_INTAKE_INTRO_NOTE }, false)).toBe(false);
+    expect(windowBlocksSend({ notes: null }, true)).toBe(false);
   });
 });
 
@@ -111,9 +132,9 @@ describe('manual outcome options', () => {
     it(`${name}: reply requirement agrees with manualOutcomeIssue`, () => {
       const replyRequired = new Set(['positive', 'maybe', 'not_interested', 'replied']);
       for (const o of options) {
-        expect(outcomeIssue(3, o, '') !== null).toBe(replyRequired.has(o.value));
-        expect(outcomeIssue(3, o, '') ).toBe(manualOutcomeIssue(3, o.value, ''));
-        expect(outcomeIssue(3, o, 'Sure, call me')).toBeNull();
+        expect(outcomeIssue(4, o, '') !== null).toBe(replyRequired.has(o.value));
+        expect(outcomeIssue(4, o, '')).toBe(manualOutcomeIssue(4, o.value, ''));
+        expect(outcomeIssue(4, o, 'Sure, call me')).toBeNull();
       }
     });
   }
@@ -121,21 +142,42 @@ describe('manual outcome options', () => {
     const call = new Set(CALL_OUTCOME_OPTIONS.map(o => o.id));
     for (const o of LINKEDIN_OUTCOME_OPTIONS) expect(call.has(o.id)).toBe(false);
   });
-  it('LinkedIn maps its labels to existing values and defaults to Connection request sent', () => {
+  it('LinkedIn maps its labels to existing values; the connection request is not offered on 4/7/10', () => {
     const byLabel = Object.fromEntries(LINKEDIN_OUTCOME_OPTIONS.map(o => [o.label, o.value]));
     expect(byLabel).toEqual({
-      'Connection request sent': 'no_answer', 'Commented / engaged on a post': 'no_answer', 'DM sent': 'no_answer',
+      'Commented / engaged on a post': 'no_answer', 'DM sent': 'no_answer',
       'Connected (request accepted)': 'connected', 'Meeting booked': 'meeting_booked', 'Positive reply': 'positive',
       'Maybe / later': 'maybe', 'Not interested (opts out & suppresses)': 'not_interested', 'Other reply': 'replied',
     });
-    expect(findOutcomeOption('linkedin', defaultOutcomeId('linkedin')).label).toBe('Connection request sent');
-    expect(defaultOutcomeId('call')).toBe('no_answer');
+    expect(defaultOutcomeId('call', 3)).toBe('no_answer');
+  });
+  it('LinkedIn defaults follow the step and are never connected', () => {
+    expect(findOutcomeOption('linkedin', defaultOutcomeId('linkedin', 4), 4).label).toBe('Commented / engaged on a post');
+    expect(findOutcomeOption('linkedin', defaultOutcomeId('linkedin', 7), 7).label).toBe('DM sent');
+    expect(findOutcomeOption('linkedin', defaultOutcomeId('linkedin', 10), 10).label).toBe('DM sent');
+    for (const n of [4, 7, 10, undefined]) {
+      const o = findOutcomeOption('linkedin', defaultOutcomeId('linkedin', n), n);
+      expect(o.value).not.toBe('connected');
+      expect(outcomeIssue(n ?? 4, o, '')).toBeNull();
+    }
+  });
+  it('touch 1 offers only the connection request, which the server accepts nowhere else', () => {
+    expect(outcomeOptions('linkedin', 1)).toEqual([CONNECTION_REQUEST_OPTION]);
+    expect(defaultOutcomeId('linkedin', 1)).toBe('connection_requested');
+    const req = findOutcomeOption('linkedin', 'li_dm_sent', 1);
+    expect(req.value).toBe('connection_requested');
+    expect(outcomeIssue(1, req, '')).toBeNull();
+    expect(outcomeIssue(4, req, '')).toContain('Only touch 1');
+    for (const o of LINKEDIN_OUTCOME_OPTIONS) expect(outcomeIssue(1, o, 'Reply')).toContain('Touch 1');
+    expect(outcomeNotes('linkedin', req, 'Sent from phone')).toBe('Sent from phone');
+    expect(outcomeNotesPrefixLength('linkedin', req)).toBe(0);
   });
   it('touch 6 voicemail is still rejected for calls', () => {
     expect(outcomeIssue(6, findOutcomeOption('call', 'voicemail'), '')).toContain('no voicemail');
   });
   it('an unknown id falls back to the channel default', () => {
-    expect(findOutcomeOption('linkedin', 'voicemail').id).toBe('li_request_sent');
+    expect(findOutcomeOption('linkedin', 'voicemail', 4).id).toBe('li_engaged');
+    expect(findOutcomeOption('linkedin', 'voicemail', 7).id).toBe('li_dm_sent');
   });
   it('prefixes LinkedIn notes with the label, leaves call notes alone', () => {
     const dm = findOutcomeOption('linkedin', 'li_dm_sent');

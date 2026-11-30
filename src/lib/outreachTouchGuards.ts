@@ -1,7 +1,7 @@
 // Client-side guards for a single cadence touch in ContactCadence. Pure functions:
 // no React, no Supabase. The server (outreach-execute) still enforces every rule;
 // these exist so the rep sees why a button is disabled instead of a failed send.
-import { manualOutcomeIssue, outreachWindow } from '../../supabase/functions/_shared/outreach-policy';
+import { CONNECTION_REQUESTED, LEAD_INTAKE_INTRO_FLAG, manualOutcomeIssue, outreachWindow } from '../../supabase/functions/_shared/outreach-policy';
 import { isUnsubscribeRequest } from '../../supabase/functions/_shared/outreach-suppression';
 
 const CAPE_TZ = 'Africa/Johannesburg';
@@ -16,12 +16,29 @@ export function replyReadsAsOptOut(reply: string | null | undefined): boolean {
   return isUnsubscribeRequest(null, reply ?? null);
 }
 
+// ---------------------------------------------------------------- Lead Intake flagged touches
+
+/**
+ * Lead Intake already sent this lead an intro, so touches 2/5 carry LEAD_INTAKE_INTRO_FLAG.
+ * The server's send action skips such a touch before checking the window or the thread
+ * parent, so neither may block Approve & send on it.
+ */
+export function isLeadIntakeFlagged(touch: { notes?: string | null } | null | undefined): boolean {
+  return (touch?.notes || '').startsWith(LEAD_INTAKE_INTRO_FLAG);
+}
+
+/** True when the send window should disable Approve & send for this touch. */
+export function windowBlocksSend(touch: { notes?: string | null } | null | undefined, windowOpen: boolean): boolean {
+  return !windowOpen && !isLeadIntakeFlagged(touch);
+}
+
 // ---------------------------------------------------------------- threaded emails
 
 export type ThreadTouchFields = {
   touch_number: number;
   status: string;
   thread_touch?: number | null;
+  notes?: string | null;
   provider_message_id?: string | null;
   provider_thread_id?: string | null;
 };
@@ -36,7 +53,7 @@ const RESUME_SKIP_HINT = 'Resume the cadence, then add a reason and Skip this to
  * both provider_message_id and provider_thread_id. A `sending:` claim is not a message id.
  */
 export function threadParentIssue(touch: ThreadTouchFields | null | undefined, touches: ThreadTouchFields[], enrollmentStatus = 'active'): string | null {
-  if (!touch?.thread_touch) return null;
+  if (!touch?.thread_touch || isLeadIntakeFlagged(touch)) return null;
   const n = touch.thread_touch;
   const SKIP_HINT = enrollmentStatus === 'active' ? SKIP_HINT_ACTIVE : RESUME_SKIP_HINT;
   const parent = touches.find(t => t.touch_number === n);
@@ -119,7 +136,7 @@ export function formatSendWindow(start: Date): string {
 // ---------------------------------------------------------------- manual outcomes
 
 /** Must equal the `complete` action's zod enum in supabase/functions/outreach-execute/index.ts (a test checks). */
-export const MANUAL_OUTCOMES = ['no_answer', 'voicemail', 'connected', 'meeting_booked', 'positive', 'maybe', 'not_interested', 'replied'] as const;
+export const MANUAL_OUTCOMES = ['connection_requested', 'no_answer', 'voicemail', 'connected', 'meeting_booked', 'positive', 'maybe', 'not_interested', 'replied'] as const;
 export type ManualOutcome = typeof MANUAL_OUTCOMES[number];
 export type OutcomeOption = { id: string; label: string; value: ManualOutcome };
 
@@ -134,11 +151,14 @@ export const CALL_OUTCOME_OPTIONS: readonly OutcomeOption[] = [
   { id: 'replied', label: 'Other reply', value: 'replied' },
 ];
 
-// TODO(follow-up): several LinkedIn actions share an enum value (request sent / engaged /
-// DM sent all record as no_answer). Telling them apart in analytics needs the `complete`
+/** Touch 1 only: the server accepts nothing but connection_requested there, and it nowhere else. */
+export const CONNECTION_REQUEST_OPTION: OutcomeOption = { id: 'connection_requested', label: 'Connection request sent', value: CONNECTION_REQUESTED as ManualOutcome };
+
+// LinkedIn engagement touches (4/7/10). The connection request itself is touch 1's, so it is not offered here.
+// TODO(follow-up): several LinkedIn actions share an enum value (engaged / DM sent both
+// record as no_answer). Telling them apart in analytics needs the `complete`
 // enum in outreach-execute extended; until then the label is kept in the touch notes.
 export const LINKEDIN_OUTCOME_OPTIONS: readonly OutcomeOption[] = [
-  { id: 'li_request_sent', label: 'Connection request sent', value: 'no_answer' },
   { id: 'li_engaged', label: 'Commented / engaged on a post', value: 'no_answer' },
   { id: 'li_dm_sent', label: 'DM sent', value: 'no_answer' },
   { id: 'li_connected', label: 'Connected (request accepted)', value: 'connected' },
@@ -149,17 +169,31 @@ export const LINKEDIN_OUTCOME_OPTIONS: readonly OutcomeOption[] = [
   { id: 'li_other_reply', label: 'Other reply', value: 'replied' },
 ];
 
-export function outcomeOptions(channel: string | null | undefined): readonly OutcomeOption[] {
+/**
+ * Default per LinkedIn step, from outreach_touch_template(): 4 "Comment on a recent post",
+ * 7 "DM if connected; otherwise comment", 10 "Share a useful point without an ask".
+ */
+const LINKEDIN_DEFAULT_BY_TOUCH: Record<number, string> = { 4: 'li_engaged', 7: 'li_dm_sent', 10: 'li_dm_sent' };
+
+export function outcomeOptions(channel: string | null | undefined, touchNumber?: number | null): readonly OutcomeOption[] {
+  if (touchNumber === 1) return [CONNECTION_REQUEST_OPTION];
   return channel === 'linkedin' ? LINKEDIN_OUTCOME_OPTIONS : CALL_OUTCOME_OPTIONS;
 }
 
-export function defaultOutcomeId(channel: string | null | undefined): string {
-  return outcomeOptions(channel)[0].id;
+export function defaultOutcomeId(channel: string | null | undefined, touchNumber?: number | null): string {
+  if (touchNumber === 1) return CONNECTION_REQUEST_OPTION.id;
+  if (channel === 'linkedin') return LINKEDIN_DEFAULT_BY_TOUCH[touchNumber ?? 0] ?? 'li_engaged';
+  return outcomeOptions(channel, touchNumber)[0].id;
 }
 
-export function findOutcomeOption(channel: string | null | undefined, id: string): OutcomeOption {
-  const options = outcomeOptions(channel);
-  return options.find(o => o.id === id) ?? options[0];
+export function findOutcomeOption(channel: string | null | undefined, id: string, touchNumber?: number | null): OutcomeOption {
+  const options = outcomeOptions(channel, touchNumber);
+  return options.find(o => o.id === id) ?? options.find(o => o.id === defaultOutcomeId(channel, touchNumber)) ?? options[0];
+}
+
+/** LinkedIn engagement outcomes carry a "LinkedIn: <label>" notes prefix; touch 1's request does not (as on main). */
+function prefixed(channel: string | null | undefined, option: OutcomeOption): boolean {
+  return channel === 'linkedin' && option.value !== CONNECTION_REQUESTED;
 }
 
 /** Same rule the server applies, so the button state cannot disagree with it. */
@@ -170,9 +204,9 @@ export function outcomeIssue(touchNumber: number, option: OutcomeOption, reply: 
 /** outreach-execute's `text` schema: z.string().max(5000). */
 export const NOTES_MAX = 5000;
 
-/** Characters outcomeNotes() adds in front of the rep's notes ("LinkedIn: <label>\n"); 0 for calls. */
+/** Characters outcomeNotes() adds in front of the rep's notes ("LinkedIn: <label>\n"); 0 for calls and touch 1. */
 export function outcomeNotesPrefixLength(channel: string | null | undefined, option: OutcomeOption): number {
-  return channel === 'linkedin' ? `LinkedIn: ${option.label}\n`.length : 0;
+  return prefixed(channel, option) ? `LinkedIn: ${option.label}\n`.length : 0;
 }
 
 /**
@@ -180,7 +214,7 @@ export function outcomeNotesPrefixLength(channel: string | null | undefined, opt
  * the timeline. The result never exceeds NOTES_MAX: the rep's notes are trimmed to fit.
  */
 export function outcomeNotes(channel: string | null | undefined, option: OutcomeOption, notes: string): string {
-  if (channel !== 'linkedin') return notes.slice(0, NOTES_MAX);
+  if (!prefixed(channel, option)) return notes.slice(0, NOTES_MAX);
   const prefix = `LinkedIn: ${option.label}`;
   return notes.trim() ? `${prefix}\n${notes}`.slice(0, NOTES_MAX) : prefix;
 }

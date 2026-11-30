@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { draftIssues, wordCount, EMAIL_TOUCHES, type CheckedResult } from '../../supabase/functions/_shared/outreach-draft-check';
+import { TOUCH_1_SUBJECT, TOUCH_1_TEXT } from '../../supabase/functions/_shared/outreach-prompt';
 import { emailIssue, researchPersonalisation, storedAiDraft } from '../../supabase/functions/_shared/outreach-policy';
 
 // The fully worked 12-touch example from the outreach logic research
@@ -13,7 +14,7 @@ const fernbrook: CheckedResult = {
     { detail: 'Maya oversees fulfilment and customer service', source: 'https://fernbrook.example/about', about: 'person' },
   ],
   drafts: [
-    { touch_number: 1, subject: 'LinkedIn connect note', text: 'Hi Maya, I work on the payments side with retailers that sell both online and in store, like Fernbrook. Would be good to be connected.' },
+    { touch_number: 1, subject: TOUCH_1_SUBJECT, text: TOUCH_1_TEXT },
     { touch_number: 2, subject: 'Gear Club renewals', text: "Hi Maya,\n\nFernbrook's site says Gear Club boxes renew every month. With repeat billing, renewals that fail after a customer gets a new card are a common headache for merchants.\n\nDarryn on our team gives a free 15-minute second opinion on a merchant's processing statement and billing setup.\n\nIs Gear Club billing something you look after, or does it sit with someone else?\n\nJordan" },
     { touch_number: 3, subject: 'Voicemail', text: "Hi Maya, it's Jordan Reyes at MerchantHaus. The reason for my call is Gear Club billing. I sent you a short email with the subject Gear Club renewals, so no need to call back. Just reply there if it's useful. Thanks, Maya." },
     { touch_number: 4, subject: 'LinkedIn comment', text: 'REP: Comment only if Maya or Fernbrook posted in the last 30 days about something related. Otherwise skip this touch. If they post about Gear Club:\nComment: "Letting members skip a month instead of cancelling is a smart call. It keeps the people who just have too much gear right now."' },
