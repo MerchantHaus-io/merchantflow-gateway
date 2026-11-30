@@ -23,9 +23,10 @@ import { buildQueue, queueCounts, type QueueChannelFilter, type QueueItem, type 
 import { eligibleForResearch, researchBatch, streamResearch } from '@/lib/outreachResearch';
 import { canCreateDeal, createDealFromOutreach, type ConvertClient } from '@/lib/outreachConvert';
 import { Link } from 'react-router-dom';
-import { Mail, Phone, Linkedin, Upload, UserPlus, Search, RefreshCw, ArrowRight, Pause, Play, Check, SkipForward, CalendarClock, Sparkles, ExternalLink, Send, Square, AlertCircle } from 'lucide-react';
+import { Mail, Phone, Linkedin, Upload, UserPlus, Search, RefreshCw, ArrowRight, Pause, Play, Check, SkipForward, CalendarClock, Sparkles, ExternalLink, Send, Square, AlertCircle, Ban } from 'lucide-react';
 import { guessMapping, previewCsv, readCsv, nextTouch, ctDate, ctInputToUtc, emailIssue, type CsvField } from '@/lib/outreachCadence';
 import { toast } from 'sonner';
+import { buildSuppressedSet, chunkSuppressionLookups, isSuppressed, normalizeSuppressionEmail } from '@/lib/outreachSuppressionList';
 
 type Contact = Tables<'outreach_contacts'>;
 type Enrollment = Tables<'outreach_enrollments'>;
@@ -155,7 +156,35 @@ export function CadenceWorkspace({ campaignId, contacts, importFile, onImportFil
     finally { bulkAbort.current = null; setBulkStatus(''); await refresh(); }
   }
   const preview = useMemo(() => csv ? previewCsv(csv.headers, csv.rows, mapping, [...contacts.map(c => c.email), ...importedEmails]) : null, [csv, mapping, contacts, importedEmails]);
-  const available = contacts.filter(c => !enrollments.some(e => e.contact_id === c.id) && !['replied', 'opted_out', 'bounced', 'converted'].includes(c.status));
+  // Suppressed addresses are refused server-side too; this only keeps them out of the picker.
+  // Prefix ['outreach-suppressions'] is shared with the suppression list page so one invalidate refreshes both.
+  // Looks up only this campaign's contact emails (stored lowercase by CHECK), in chunks, so the
+  // result is never cut short by PostgREST max-rows the way a whole-table read would be.
+  const lookupChunks = useMemo(() => chunkSuppressionLookups(contacts.map(c => c.email)), [contacts]);
+  const suppressionQuery = useQuery({ queryKey: ['outreach-suppressions', 'picker', lookupChunks], enabled: lookupChunks.length > 0, queryFn: async () => {
+    const found: { email: string }[] = [];
+    for (const chunk of lookupChunks) {
+      const { data, error } = await supabase.from('outreach_suppressions').select('email').in('email', chunk);
+      if (error) throw error;
+      found.push(...data);
+    }
+    return found;
+  }, staleTime: 60000 });
+  const suppressed = useMemo(() => buildSuppressedSet(suppressionQuery.data), [suppressionQuery.data]);
+  const typedEmail = existing === 'new' ? normalizeSuppressionEmail(form.email) : null;
+  const [checkedEmail, setCheckedEmail] = useState<string | null>(null);
+  useEffect(() => { const id = window.setTimeout(() => setCheckedEmail(typedEmail), 300); return () => window.clearTimeout(id); }, [typedEmail]);
+  const typedLookup = useQuery({ queryKey: ['outreach-suppressions', 'exact', checkedEmail], enabled: !!checkedEmail, queryFn: async () => {
+    const { data, error } = await supabase.from('outreach_suppressions').select('email').eq('email', checkedEmail as string).maybeSingle();
+    if (error) throw error;
+    return !!data;
+  }, staleTime: 60000 });
+  const enrolable = contacts.filter(c => !enrollments.some(e => e.contact_id === c.id) && !['replied', 'opted_out', 'bounced', 'converted'].includes(c.status));
+  const available = enrolable.filter(c => !isSuppressed(suppressed, c.email));
+  const hiddenBySuppression = enrolable.length - available.length;
+  const newEmailSuppressed = !!typedEmail && typedEmail === checkedEmail && typedLookup.data === true;
+  // Hold the enrol button until the debounced lookup for the current address has answered (a failed lookup does not block; the server still refuses).
+  const newEmailChecking = !!typedEmail && (typedEmail !== checkedEmail || typedLookup.isFetching);
   async function enroll() {
     setBusy(true);
     try {
@@ -240,11 +269,12 @@ export function CadenceWorkspace({ campaignId, contacts, importFile, onImportFil
     </div></AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel>Cancel</AlertDialogCancel><AlertDialogAction disabled={!bulkEligible} onClick={() => { setBulkConfirm(false); void researchList(); }}><Sparkles className="h-4 w-4" />Research {Math.min(bulkEligible, BULK_RESEARCH_LIMIT)} {Math.min(bulkEligible, BULK_RESEARCH_LIMIT) === 1 ? 'contact' : 'contacts'}</AlertDialogAction></AlertDialogFooter></AlertDialogContent></AlertDialog>
     <Dialog open={addOpen} onOpenChange={setAddOpen}><DialogContent className="max-h-[90dvh] overflow-y-auto"><DialogHeader><DialogTitle>Enrol contact</DialogTitle><DialogDescription>12 touches · 24 working days</DialogDescription></DialogHeader>
       <Label>Contact</Label><Select value={existing} onValueChange={setExisting}><SelectTrigger aria-label="Contact to enrol"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="new">New contact</SelectItem>{available.map(c => <SelectItem key={c.id} value={c.id}>{c.company || c.email} · {c.email}</SelectItem>)}</SelectContent></Select>
-      {existing === 'new' && <div className="grid grid-cols-2 gap-3">{(['first_name', 'last_name', 'email', 'company', 'phone'] as const).map(f => <div key={f} className={f === 'email' ? 'col-span-2' : ''}><Label htmlFor={`cadence-${f}`}>{f.replace(/_/g, ' ')}</Label><Input id={`cadence-${f}`} type={f === 'email' ? 'email' : 'text'} value={form[f]} onChange={e => setForm({ ...form, [f]: e.target.value })} /></div>)}</div>}
+      {hiddenBySuppression > 0 && <p className="text-xs text-muted-foreground">{hiddenBySuppression} hidden · on suppression list</p>}
+      {existing === 'new' && <div className="grid grid-cols-2 gap-3">{(['first_name', 'last_name', 'email', 'company', 'phone'] as const).map(f => <div key={f} className={f === 'email' ? 'col-span-2' : ''}><Label htmlFor={`cadence-${f}`}>{f.replace(/_/g, ' ')}</Label><Input id={`cadence-${f}`} type={f === 'email' ? 'email' : 'text'} value={form[f]} onChange={e => setForm({ ...form, [f]: e.target.value })} /></div>)}{newEmailSuppressed && <p role="alert" className="col-span-2 flex items-start gap-2 text-xs text-destructive break-words"><Ban className="h-4 w-4 shrink-0" />This address is on the suppression list and cannot be enrolled.</p>}</div>}
       <div className="grid gap-3">{(['website', 'linkedin'] as const).map(f => <div key={f}><Label htmlFor={`cadence-${f}`}>{f === 'website' ? 'Company website' : 'LinkedIn profile'}</Label><Input id={`cadence-${f}`} value={form[f]} placeholder="https://" onChange={e => setForm({ ...form, [f]: e.target.value })} /></div>)}</div>
       <Label>Assigned to</Label><TeamSelect team={team} value={assignee} onChange={setAssignee} />
       <div className="grid grid-cols-2 gap-3"><div><Label htmlFor="cadence-start">Start date · Cape Town</Label><Input id="cadence-start" type="date" value={startOn} onChange={e => setStartOn(e.target.value)} /></div><div><Label>Contact timezone</Label><Select value={timezone} onValueChange={setTimezone}><SelectTrigger aria-label="Contact timezone"><SelectValue /></SelectTrigger><SelectContent>{['America/New_York', 'America/Chicago', 'America/Denver', 'America/Los_Angeles'].map(z => <SelectItem value={z} key={z}>{z.split('/')[1].replace('_', ' ')}</SelectItem>)}</SelectContent></Select></div></div>
-      <Button onClick={enroll} loading={busy} disabled={!assignee || !startOn || (existing === 'new' && !form.email)}>Enrol in 12-touch cadence</Button>
+      <Button onClick={enroll} loading={busy} disabled={!assignee || !startOn || (existing === 'new' && !form.email) || newEmailSuppressed || newEmailChecking}>Enrol in 12-touch cadence</Button>
     </DialogContent></Dialog>
     <Dialog open={!!csv} onOpenChange={v => { if (!busy && !v) setCsv(null); }}><DialogContent className="sm:max-w-4xl max-h-[90dvh] overflow-y-auto [overflow-wrap:anywhere]" onEscapeKeyDown={e => { if (busy) e.preventDefault(); }} onPointerDownOutside={e => { if (busy) e.preventDefault(); }}><DialogHeader><DialogTitle>CSV import review</DialogTitle><DialogDescription>{csv?.rows.length} rows · {preview?.accepted.length} ready · {preview?.issues.length} skipped</DialogDescription></DialogHeader>
       {csv && <CsvContactReview headers={csv.headers} mapping={mapping} onMapping={value => { setMapping(value); setDefaultReviewed(false); }} contacts={preview?.accepted || []} busy={busy} />}
@@ -260,6 +290,8 @@ export function CadenceWorkspace({ campaignId, contacts, importFile, onImportFil
 
 function ContactCadence({ enrollment, contact, touches, team, userId, refresh }: { enrollment: Enrollment; contact?: Contact; touches: Touch[]; team: Team[]; userId?: string; refresh: () => Promise<void> }) {
   const uid = useId();
+  const queryClient = useQueryClient();
+  const [optOutOpen, setOptOutOpen] = useState(false);
   const next = nextTouch(touches);
   const [touchId, setTouchId] = useState(next?.id || touches[0]?.id);
   const touch = touches.find(t => t.id === touchId);
@@ -292,7 +324,14 @@ function ContactCadence({ enrollment, contact, touches, team, userId, refresh }:
   ].filter(g => g.facts.length);
   const names = useMemo(() => Object.fromEntries(team.map(m => [m.user_id, m.name])), [team]);
   return <div className="mt-5 space-y-5">
-    <div className="flex flex-wrap items-center gap-2"><TeamSelect team={team} value={enrollment.assigned_user_id} onChange={v => task(async () => { const { error } = await supabase.from('outreach_enrollments').update({ assigned_user_id: v }).eq('id', enrollment.id); if (error) throw error; }, 'Assignment updated')} /><Button variant="outline" disabled={busy || !['active', 'paused'].includes(enrollment.status)} onClick={() => task(async () => { const { error } = await supabase.from('outreach_enrollments').update({ status: enrollment.status === 'active' ? 'paused' : 'active' }).eq('id', enrollment.id); if (error) throw error; }, 'Cadence updated')}>{enrollment.status === 'paused' ? <Play className="h-4 w-4" /> : <Pause className="h-4 w-4" />}{enrollment.status === 'paused' ? 'Resume' : 'Pause'}</Button><Button variant="outline" disabled={busy} onClick={() => task(async () => { const data = await execute({ action: 'check_replies', enrollment_id: enrollment.id }); if (data.replied) toast.info(data.message); }, 'Reply check complete')}><RefreshCw className="h-4 w-4" />Check replies</Button></div>
+    <div className="flex flex-wrap items-center gap-2"><TeamSelect team={team} value={enrollment.assigned_user_id} onChange={v => task(async () => { const { error } = await supabase.from('outreach_enrollments').update({ assigned_user_id: v }).eq('id', enrollment.id); if (error) throw error; }, 'Assignment updated')} /><Button variant="outline" disabled={busy || !['active', 'paused'].includes(enrollment.status)} onClick={() => task(async () => { const { error } = await supabase.from('outreach_enrollments').update({ status: enrollment.status === 'active' ? 'paused' : 'active' }).eq('id', enrollment.id); if (error) throw error; }, 'Cadence updated')}>{enrollment.status === 'paused' ? <Play className="h-4 w-4" /> : <Pause className="h-4 w-4" />}{enrollment.status === 'paused' ? 'Resume' : 'Pause'}</Button><Button variant="outline" disabled={busy} onClick={() => task(async () => { const data = await execute({ action: 'check_replies', enrollment_id: enrollment.id }); if (data.replied) toast.info(data.message); }, 'Reply check complete')}><RefreshCw className="h-4 w-4" />Check replies</Button>{contact?.status === 'opted_out' ? <Badge variant="outline" className="gap-1"><Ban className="h-3 w-3" />Opted out</Badge> : <Button variant="outline" className="text-destructive" disabled={busy || !contact} onClick={() => setOptOutOpen(true)}><Ban className="h-4 w-4" />Opt out</Button>}</div>
+    <AlertDialog open={optOutOpen} onOpenChange={setOptOutOpen}><AlertDialogContent className="z-[70]" overlayClassName="z-[70]"><AlertDialogHeader><AlertDialogTitle>Opt out {contact?.email}?</AlertDialogTitle><AlertDialogDescription>This stops the sequence for this contact and adds the address to the suppression list, so no future outreach is sent to it from any sequence. An admin can remove it from the suppression list later.</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel>Cancel</AlertDialogCancel><AlertDialogAction className="bg-destructive text-destructive-foreground hover:bg-destructive/90" onClick={() => { setOptOutOpen(false); void task(async () => {
+      // DB triggers add the suppression and stop active/paused enrolments when status becomes opted_out.
+      const { data, error } = await supabase.from('outreach_contacts').update({ status: 'opted_out' }).eq('id', enrollment.contact_id).select('id');
+      if (error) throw error;
+      if (!data?.length) throw new Error('This contact could not be opted out.');
+      await queryClient.invalidateQueries({ queryKey: ['outreach-suppressions'] });
+    }, 'Contact opted out; address added to the suppression list'); }}>Opt out</AlertDialogAction></AlertDialogFooter></AlertDialogContent></AlertDialog>
     <div className="border-y border-border py-4 space-y-3"><div className="flex items-center justify-between gap-2"><h3 className="text-sm font-semibold flex gap-2"><Sparkles className="h-4 w-4 text-primary" />Company research</h3>{aiStatus ? <Button size="sm" variant="outline" onClick={() => abort.current?.abort()}><Square className="h-3 w-3" />Stop</Button> : <Button size="sm" variant="outline" disabled={busy || !enrollment.website_url || !['active', 'paused'].includes(enrollment.status)} onClick={ai}><Sparkles className="h-3 w-3" />Research & draft</Button>}</div>
       <div className="grid gap-2"><Input aria-label="Company website for research" value={website} placeholder="Company website · https://" onChange={e => setWebsite(e.target.value)} /><Input aria-label="LinkedIn profile for cadence" value={linkedin} placeholder="LinkedIn profile · https://" onChange={e => setLinkedin(e.target.value)} /><Button size="sm" variant="ghost" disabled={busy} onClick={() => task(async () => { for (const url of [website, linkedin]) { if (url && new URL(url).protocol !== 'https:') throw new Error('Use HTTPS links'); } const { error } = await supabase.from('outreach_enrollments').update({ website_url: website || null, linkedin_url: linkedin || null }).eq('id', enrollment.id); if (error) throw error; }, 'Company links saved')}>Save company links</Button></div>
       {aiStatus && <p role="status" className="text-xs text-primary animate-pulse motion-reduce:animate-none">{aiStatus}</p>}{enrollment.research_error && <p role="alert" className="text-xs text-destructive break-words">{enrollment.research_error}</p>}
