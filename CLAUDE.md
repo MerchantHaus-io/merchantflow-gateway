@@ -121,7 +121,7 @@ missing-script error, which reads like a passing run to a careless agent.
 
 ```bash
 npx tsc --noEmit -p tsconfig.app.json   # typecheck — must be silent
-npm run lint                            # eslint . — 0 errors, ~305 inherited warnings
+npm run lint                            # eslint . — 0 errors, 314 inherited warnings (30 Nov 2026)
 npx vitest run                          # full suite
 npx vitest run redactCost               # the cost-redaction guard specifically
 npm run build                           # vite build
