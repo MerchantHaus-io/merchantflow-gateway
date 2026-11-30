@@ -13,7 +13,7 @@ const RequestSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('enroll'), campaign_id: uuid, contact_id: uuid.optional(), assigned_user_id: uuid, start_on: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), timezone: z.string().max(80), website: z.string().max(2048).optional(), linkedin: z.string().max(2048).optional(), import_data: z.record(z.string().max(5000)).optional(), contact: z.object({ email: address, first_name: z.string().max(100), last_name: z.string().max(100), company: z.string().max(200), phone: z.string().max(40) }).optional() }),
   z.object({ action: z.literal('send'), enrollment_id: uuid, touch_id: uuid, subject: z.string().trim().min(1).max(200), draft_text: text }),
   z.object({ action: z.literal('check_replies'), enrollment_id: uuid }),
-  z.object({ action: z.literal('complete'), enrollment_id: uuid, touch_id: uuid, outcome: z.enum(['no_answer', 'voicemail', 'connected', 'meeting_booked', 'positive', 'maybe', 'not_interested', 'replied']), notes: text, reply: text, provider_ref: z.string().max(200) }),
+  z.object({ action: z.literal('complete'), enrollment_id: uuid, touch_id: uuid, outcome: z.enum(['connection_requested', 'no_answer', 'voicemail', 'connected', 'meeting_booked', 'positive', 'maybe', 'not_interested', 'replied']), notes: text, reply: text, provider_ref: z.string().max(200) }),
   z.object({ action: z.literal('handoff'), enrollment_id: uuid, recipient_id: uuid, reply: text.min(1) }),
 ]);
 function check(error: { message: string } | null) { if (error) throw new OutreachError(error.message); }

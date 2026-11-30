@@ -25,7 +25,11 @@ export function citationUrl(value: string): string | null {
 export function withoutCitations(value: string) {
   return value.replace(/\s*\(?\[[^\]]+\]\(https:\/\/[^\s)]+\)\)?/g, '').trim();
 }
+/** Touch 1 only records that a LinkedIn connection request was sent (no note, no message). */
+export const CONNECTION_REQUESTED = 'connection_requested';
 export function manualOutcomeIssue(touchNumber: number, outcome: string, reply: string): string | null {
+  if (touchNumber === 1 && outcome !== CONNECTION_REQUESTED) return 'Touch 1 records that the LinkedIn connection request was sent';
+  if (touchNumber !== 1 && outcome === CONNECTION_REQUESTED) return 'Only touch 1 is the connection request';
   if (touchNumber === 6 && outcome === 'voicemail') return 'Touch 6 is a different-slot call with no voicemail';
   if (['positive', 'maybe', 'not_interested', 'replied'].includes(outcome) && !reply.trim()) return 'Record the reply in the contact’s exact words';
   return null;
