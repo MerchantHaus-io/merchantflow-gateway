@@ -127,6 +127,18 @@ function hasBody(obj: Json | null | undefined): boolean {
   return present("text") || present("html");
 }
 
+/**
+ * Stricter test for the webhook payload itself: only a non-empty `text` or
+ * `html` string counts. A payload with `"text": null` may mean "not included"
+ * rather than "empty", so it falls through to the receiving-API fetch instead
+ * of being judged as an empty body on its subject alone.
+ */
+function hasPayloadBody(obj: Json | null | undefined): boolean {
+  if (!obj) return false;
+  const filled = (k: string) => typeof obj[k] === "string" && obj[k].trim() !== "";
+  return filled("text") || filled("html");
+}
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
   if (req.method !== "POST") return json({ error: "Method not allowed" }, 405);
@@ -163,12 +175,12 @@ Deno.serve(async (req) => {
 
     // Never judge on the subject alone: our List-Unsubscribe mailto pre-fills the
     // subject "unsubscribe", and the body can say the opposite. The body comes
-    // from the payload if Resend included it, otherwise from the receiving API;
+    // from the payload if Resend included a non-empty one, otherwise from the receiving API;
     // if neither is available the delivery is refused (500) so Resend retries.
     // A body that was fetched and is genuinely empty is judged as empty.
     const emailId = str(data, "email_id", "id");
     let received: Json | null = null;
-    let source: Json | null = hasBody(data) ? data : null;
+    let source: Json | null = hasPayloadBody(data) ? data : null;
     if (!source) {
       if (!emailId) {
         console.error("outreach-inbound-optout: email.received without a body or an email id");
