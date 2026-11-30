@@ -154,7 +154,7 @@ treatment that 2D-5 removed from `/scoping` is still present, verbatim, on
 **Fixed by drizzle 0008 (PR #148: outreach tables, plus the default ACL for future
 tables) and 0010 (`user_roles`) — pending apply.** After deploy, confirm
 `has_table_privilege('authenticated','public.outreach_touches','TRUNCATE')` (and
-`MAINTAIN`) is false on all three tables.
+`MAINTAIN`) is false on the five 0008 tables and `user_roles`.
 **What:** `anon` and `authenticated` hold TRUNCATE (and the rest of the default
 table rights) on `public.outreach_enrollments` in production via the default
 ACLs in `public`. 0001 only GRANTs SELECT/INSERT/UPDATE/DELETE and never
@@ -175,8 +175,10 @@ production count on 30 Nov 2026 found that `authenticated` holds TRUNCATE on
 **89 of 91** tables in `public`, and `anon` holds it on 87. The cause is the same:
 the schema's default ACLs grant ALL on new tables, and the Lovable/Supabase
 migrations never REVOKE. TRUNCATE ignores RLS, so any signed-in user can empty
-almost any table. 0008 (PR #148) fixes the default ACL for tables created after it, but the existing
-tables keep their rights.
+almost any table. 0008 (PR #148) removes TRUNCATE/REFERENCES/TRIGGER/MAINTAIN from the `postgres`
+default ACL for tables created after it. Existing tables keep their rights, anon
+still gets SELECT/INSERT/UPDATE/DELETE on new tables, and `supabase_admin`'s
+defaults are untouched.
 **Where:** `supabase/migrations/` (every CREATE TABLE in `public`); default ACLs on schema `public`
 **Why not fixed:** this is outside the drizzle 0008/0010 items, and it needs its own
 migration that is checked table by table against each table's policies
