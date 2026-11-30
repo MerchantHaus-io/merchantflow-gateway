@@ -85,14 +85,15 @@ function htmlToText(html: string): string {
 }
 
 /**
- * The received message's full record. The webhook carries metadata only; the
- * body comes from Resend's receiving API. Any failure returns null and the
- * caller judges on the subject alone (logged).
+ * The received message's full record from Resend's receiving API (the webhook
+ * carries metadata only). Returns null on any failure — no key, non-2xx, a
+ * network error or a non-object body — and the caller then refuses the
+ * delivery with 500 so Resend retries. Logs carry the email id only.
  */
 async function fetchReceived(emailId: string): Promise<Json | null> {
   const key = Deno.env.get("RESEND_API_KEY");
   if (!key) {
-    console.warn("outreach-inbound-optout: RESEND_API_KEY not set; judging on the subject only");
+    console.error("outreach-inbound-optout: RESEND_API_KEY not set; cannot read the body of email", emailId);
     return null;
   }
   try {
@@ -100,15 +101,30 @@ async function fetchReceived(emailId: string): Promise<Json | null> {
       headers: { Authorization: `Bearer ${key}` },
     });
     if (!response.ok) {
-      console.warn("outreach-inbound-optout: receiving API returned", response.status, "for", emailId, "; judging on the subject only");
+      console.error("outreach-inbound-optout: receiving API returned", response.status, "for email", emailId);
       return null;
     }
     const body = await response.json();
-    return body && typeof body === "object" ? (body as Json) : null;
+    if (!body || typeof body !== "object") {
+      console.error("outreach-inbound-optout: receiving API returned no record for email", emailId);
+      return null;
+    }
+    return body as Json;
   } catch (e) {
-    console.warn("outreach-inbound-optout: receiving API fetch failed for", emailId, e, "; judging on the subject only");
+    console.error("outreach-inbound-optout: receiving API fetch failed for email", emailId, e instanceof Error ? e.message : String(e));
     return null;
   }
+}
+
+/**
+ * True when the object carries a body field: `text` or `html` present as a
+ * string or an explicit null (an empty message). A record with neither key is
+ * an unknown shape, not an empty body, and is not judged.
+ */
+function hasBody(obj: Json | null | undefined): boolean {
+  if (!obj) return false;
+  const present = (k: string) => k in obj && (typeof obj[k] === "string" || obj[k] === null);
+  return present("text") || present("html");
 }
 
 Deno.serve(async (req) => {
@@ -145,12 +161,30 @@ Deno.serve(async (req) => {
     const recipients = [...addresses(data.to), ...addresses(data.cc)];
     if (!recipients.some((r) => mailboxes.includes(r))) return json({ ok: true, ignored: "not_an_outreach_mailbox" });
 
+    // Never judge on the subject alone: our List-Unsubscribe mailto pre-fills the
+    // subject "unsubscribe", and the body can say the opposite. The body comes
+    // from the payload if Resend included it, otherwise from the receiving API;
+    // if neither is available the delivery is refused (500) so Resend retries.
+    // A body that was fetched and is genuinely empty is judged as empty.
     const emailId = str(data, "email_id", "id");
-    const received = emailId ? await fetchReceived(emailId) : null;
+    let received: Json | null = null;
+    let source: Json | null = hasBody(data) ? data : null;
+    if (!source) {
+      if (!emailId) {
+        console.error("outreach-inbound-optout: email.received without a body or an email id");
+        return json({ error: "Message body unavailable" }, 500);
+      }
+      received = await fetchReceived(emailId);
+      if (!received || !hasBody(received)) {
+        if (received) console.error("outreach-inbound-optout: receiving API record has no text or html for email", emailId);
+        return json({ error: "Message body unavailable; retry" }, 500);
+      }
+      source = received;
+    }
 
     const subject = str(data, "subject") ?? str(received, "subject");
-    const html = str(data, "html") ?? str(received, "html");
-    const text = str(data, "text") ?? str(received, "text") ?? (html ? htmlToText(html) : null);
+    const html = typeof source.html === "string" ? source.html : "";
+    const text = typeof source.text === "string" && source.text.trim() ? source.text : html ? htmlToText(html) : "";
     if (!isUnsubscribeRequest(subject, text)) return json({ ok: true, ignored: "not_opt_out" });
 
     const from = str(data, "from") ?? str(received, "from") ?? headerValue(received?.headers, "from");

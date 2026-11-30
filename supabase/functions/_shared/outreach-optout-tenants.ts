@@ -8,6 +8,7 @@
 
 import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
 import {
+  isStrictEmail,
   normalizeOutreachEmail,
   optOutTenants,
   recordOptOut,
@@ -17,9 +18,28 @@ import {
 
 type Contact = { id: string; tenant_id: string; status: string | null };
 
-/** ilike pattern matching exactly this string (escapes \ % _). */
-function exactIlike(value: string): string {
-  return value.replace(/[\\%_]/g, (c) => `\\${c}`);
+/**
+ * Case-insensitive exact-match pattern for a sender address.
+ *
+ * Why ilike and not eq: contacts.email is free-form CRM data with no
+ * lower-case constraint (send-lead-outreach lower-cases it client-side before
+ * comparing), and send-lead-outreach / outreach-execute already look up
+ * outreach_contacts with an escaped ilike. A plain eq on the lower-cased
+ * sender would miss a lead stored as "Jane@Example.com".
+ *
+ * Why it is safe: the sender must already pass isStrictEmail, which refuses
+ * `*` (PostgREST's alias for `%`), `%`, whitespace, quotes and commas. `_` is
+ * the only LIKE wildcard a strict address can contain, and it is escaped here.
+ * Every row is then re-checked for exact equality after normalisation
+ * (matchesSender), so even a pattern that over-matched could not widen the set.
+ */
+function senderPattern(sender: string): string {
+  if (!isStrictEmail(sender) || /[*%\\]/.test(sender)) throw new Error("Refusing to look up a non-strict sender address");
+  return sender.replace(/_/g, "\\_");
+}
+
+function matchesSender(row: { email?: string | null }, sender: string): boolean {
+  return normalizeOutreachEmail(row.email) === sender;
 }
 
 function fail(what: string, error: { message?: string } | null): never {
@@ -49,10 +69,13 @@ export function optOutMailboxes(campaignSenders: readonly CampaignSender[]): str
 
 /**
  * Organisations the opt-out applies to, plus the sender's outreach_contacts rows
- * in those organisations. "Knows the sender" means an outreach_contacts row with
- * that address, or a contacts row with that address linked to an opportunity (the
- * same contact -> opportunity link send-lead-outreach checks before mailing).
- * Emails are compared case-insensitively with an escaped, exact ilike.
+ * in those organisations. Lead organisations (a contacts row with that address
+ * linked to an opportunity — the link send-lead-outreach checks before mailing
+ * from sales@) and outreach-contact organisations are passed separately to
+ * optOutTenants, which allows only lead organisations for sales@ mail.
+ * A sender that is not a strict address resolves to nothing. Lookups use the
+ * escaped ilike from senderPattern and every row is re-checked for exact
+ * equality, so a lookup can never match a different address.
  */
 export async function resolveOptOut(
   admin: SupabaseClient,
@@ -60,43 +83,48 @@ export async function resolveOptOut(
   recipients: readonly string[],
   campaignSenders: readonly CampaignSender[],
 ): Promise<{ tenants: string[]; contacts: Contact[] }> {
-  const pattern = exactIlike(sender);
+  const normalized = normalizeOutreachEmail(sender);
+  if (!normalized || !isStrictEmail(normalized)) return { tenants: [], contacts: [] };
+  const pattern = senderPattern(normalized);
 
   const { data: outreach, error: outreachErr } = await admin
     .from("outreach_contacts")
-    .select("id, tenant_id, status")
+    .select("id, tenant_id, status, email")
     .ilike("email", pattern)
     .limit(500);
   if (outreachErr) fail("Could not look up outreach contacts", outreachErr);
-  const outreachContacts = (outreach ?? []) as Contact[];
+  const outreachContacts = ((outreach ?? []) as (Contact & { email: string | null })[])
+    .filter((c) => matchesSender(c, normalized))
+    .map(({ id, tenant_id, status }) => ({ id, tenant_id, status }));
 
-  const { data: leadContacts, error: leadErr } = await admin
+  const { data: leadRows, error: leadErr } = await admin
     .from("contacts")
-    .select("id, tenant_id")
+    .select("id, tenant_id, email")
     .ilike("email", pattern)
     .limit(200);
   if (leadErr) fail("Could not look up lead contacts", leadErr);
-  const leadIds = (leadContacts ?? []).map((c: { id: string }) => c.id);
+  const leadContacts = ((leadRows ?? []) as { id: string; tenant_id: string; email: string | null }[]).filter((c) => matchesSender(c, normalized));
   let leadTenants: string[] = [];
-  if (leadIds.length) {
+  if (leadContacts.length) {
     const { data: opps, error: oppErr } = await admin
       .from("opportunities")
       .select("tenant_id, contact_id")
-      .in("contact_id", leadIds)
+      .in("contact_id", leadContacts.map((c) => c.id))
       .limit(500);
     if (oppErr) fail("Could not look up lead opportunities", oppErr);
     // The opportunity and its contact must sit in the same organisation.
-    const contactTenant = new Map((leadContacts ?? []).map((c: { id: string; tenant_id: string }) => [c.id, c.tenant_id]));
-    leadTenants = (opps ?? [])
-      .filter((o: { tenant_id: string | null; contact_id: string }) => o.tenant_id && contactTenant.get(o.contact_id) === o.tenant_id)
-      .map((o: { tenant_id: string }) => o.tenant_id);
+    const contactTenant = new Map(leadContacts.map((c) => [c.id, c.tenant_id]));
+    leadTenants = ((opps ?? []) as { tenant_id: string | null; contact_id: string }[])
+      .filter((o) => o.tenant_id && contactTenant.get(o.contact_id) === o.tenant_id)
+      .map((o) => o.tenant_id as string);
   }
 
   const tenants = optOutTenants({
     recipients,
     sharedMailboxes: OUTREACH_OPTOUT_MAILBOXES,
     campaignSenders,
-    knownTenants: [...outreachContacts.map((c) => c.tenant_id), ...leadTenants],
+    leadTenants,
+    contactTenants: outreachContacts.map((c) => c.tenant_id),
   });
   const chosen = new Set(tenants);
   return { tenants, contacts: outreachContacts.filter((c) => chosen.has(c.tenant_id)) };

@@ -179,3 +179,31 @@ closed by checking the env var itself first; the shared helper was left alone.
 **Where:** `supabase/functions/_shared/webhook-verify.ts`
 **Why not fixed:** changing the shared helper would alter other live endpoints
 **Severity:** real if any of those secrets is unset in production
+
+**OPEN — schedule `outreach-optout-sweep`.** The function exists but nothing
+calls it. Scheduling needs a pg_cron job that sends `x-cron-secret` (CRON_SECRET
+or a row in `internal_cron_tokens`), which is a migration — so it has to happen
+in a migration-only session, never alongside these edge-function changes.
+**Where:** new migration; `supabase/functions/outreach-optout-sweep/index.ts`
+**Severity:** real (until scheduled, cadence and mailbox opt-outs are not swept)
+
+**OPEN — does sales@ reach Resend at all?** Unverified whether
+sales@merchanthaus.io's MX routes to Resend inbound. It looks like a Google
+Group, in which case `outreach-inbound-optout` never fires for sales@ replies
+and the sweep's Gmail mailbox pass (a connected member of the group) is the only
+live path. Needs a human to check DNS / Google Workspace group settings.
+**Where:** ops / DNS; `supabase/functions/outreach-inbound-optout/index.ts`
+**Severity:** real
+
+**Known limit — sweep pagination.** The mailbox pass reads at most 50 messages
+per token per run and the cadence pass at most 200 enrolments (10 messages
+each); there is no `pageToken` follow-up, so a backlog beyond that waits for
+later runs or is missed once it ages out of the window.
+**Where:** `supabase/functions/outreach-optout-sweep/index.ts`
+**Severity:** minor at current volume
+
+**Known limit — spoofed senders.** A forged From (or group Reply-To) saying
+"unsubscribe" suppresses that address. Same exposure as the existing reply
+detection; the failure direction is "stop mailing", not "mail someone".
+**Where:** `outreach-inbound-optout`, `outreach-optout-sweep`
+**Severity:** minor

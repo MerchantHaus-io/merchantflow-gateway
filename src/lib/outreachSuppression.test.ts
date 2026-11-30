@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { OUTREACH_OPTOUT_MAILBOXES, isAddressSuppressed, isUnsubscribeRequest, isUniqueViolation, normalizeOutreachEmail, optOutSender, optOutTenants, parseAddressList, parseMailboxAddress, recordOptOut, type RpcClient, type SuppressionInsertClient } from '../../supabase/functions/_shared/outreach-suppression';
+import { OUTREACH_OPTOUT_MAILBOXES, isAddressSuppressed, isStrictEmail, isUnsubscribeRequest, isUniqueViolation, normalizeOutreachEmail, optOutSender, optOutTenants, parseAddressList, parseMailboxAddress, recordOptOut, type RpcClient, type SuppressionInsertClient } from '../../supabase/functions/_shared/outreach-suppression';
 
 describe('normalizeOutreachEmail', () => {
   it('trims and lower-cases', () => {
@@ -177,6 +177,22 @@ describe('parseMailboxAddress', () => {
   it.each([null, undefined, '', '   ', 'Jane Doe', '<>', '@example.com', 'jane@', 'a@b@c.com', 'jane doe@example.com', 'a@b.com, c@d.com'])('%j -> null', header => {
     expect(parseMailboxAddress(header)).toBeNull();
   });
+
+  // These would act as LIKE / PostgREST patterns in a contact lookup.
+  it.each(['*@*', '*@gmail.com', 'a*b@x.com', 'a%b@x.com', '%@x.com', 'Jane <*@*>', 'jane@*.com', 'jane@x', 'jane@localhost', 'jane@-x.com', 'jane@x-.com', 'jane@x..com', '.jane@x.com', 'jane.@x.com', 'ja..ne@x.com', 'ja"ne@x.com', 'ja,ne@x.com', 'ja\\ne@x.com'])('wildcard / non-strict %j -> null', header => {
+    expect(parseMailboxAddress(header)).toBeNull();
+  });
+
+  it('keeps legitimate atom characters and underscores', () => {
+    expect(parseMailboxAddress("O'Brien+news_1@Mail.Example.co.uk")).toBe("o'brien+news_1@mail.example.co.uk");
+  });
+});
+
+describe('isStrictEmail', () => {
+  it('accepts plain addresses and rejects wildcards and undotted domains', () => {
+    expect(isStrictEmail('jane.doe@example.com')).toBe(true);
+    for (const v of ['*@*', '*@gmail.com', 'a%b@x.com', 'jane@x', 'jane@@x.com', `${'a'.repeat(65)}@x.com`]) expect(isStrictEmail(v)).toBe(false);
+  });
 });
 
 describe('parseAddressList', () => {
@@ -217,6 +233,13 @@ describe('optOutSender', () => {
     expect(optOutSender('', 'jane@example.com', mailboxes)).toBeNull();
     expect(optOutSender('Jane Doe', 'jane@example.com', mailboxes)).toBeNull();
   });
+  it('refuses wildcard senders in From or in a group-rewritten Reply-To', () => {
+    expect(optOutSender('*@*', null, mailboxes)).toBeNull();
+    expect(optOutSender('Someone <*@gmail.com>', null, mailboxes)).toBeNull();
+    expect(optOutSender('a%b@x.com', null, mailboxes)).toBeNull();
+    expect(optOutSender('sales@merchanthaus.io', '*@*', mailboxes)).toBeNull();
+    expect(optOutSender('sales@merchanthaus.io', 'a%b@x.com', mailboxes)).toBeNull();
+  });
 });
 
 describe('recordOptOut', () => {
@@ -251,21 +274,31 @@ describe('optOutTenants', () => {
   const A = 'tenant-a';
   const B = 'tenant-b';
   const C = 'tenant-c';
+  const shared = OUTREACH_OPTOUT_MAILBOXES;
   const campaignSenders = [
     { tenant_id: A, from_email: 'Outreach@A.com' },
     { tenant_id: B, from_email: 'hello@b.com' },
     { tenant_id: C, from_email: null },
   ];
 
-  it('a reply to the shared mailbox applies to every organisation that knows the sender', () => {
-    expect(optOutTenants({ recipients: ['sales@merchanthaus.io'], sharedMailboxes: OUTREACH_OPTOUT_MAILBOXES, campaignSenders, knownTenants: [B, A, A] })).toEqual([A, B]);
+  it('a reply to sales@ applies only to organisations where the sender is a lead (contact linked to an opportunity)', () => {
+    expect(optOutTenants({ recipients: ['sales@merchanthaus.io'], sharedMailboxes: shared, campaignSenders, leadTenants: [B, A, A], contactTenants: [] })).toEqual([A, B]);
+  });
+  it('being only an outreach contact is not enough for a reply to sales@', () => {
+    expect(optOutTenants({ recipients: ['sales@merchanthaus.io'], sharedMailboxes: shared, campaignSenders, leadTenants: [], contactTenants: [A, B] })).toEqual([]);
+    expect(optOutTenants({ recipients: ['sales@merchanthaus.io'], sharedMailboxes: shared, campaignSenders, leadTenants: [A], contactTenants: [B] })).toEqual([A]);
+  });
+  it('a campaign whose from_email is sales@ still qualifies through the campaign rule', () => {
+    const withSales = [...campaignSenders, { tenant_id: C, from_email: 'Sales@MerchantHaus.io' }];
+    expect(optOutTenants({ recipients: ['sales@merchanthaus.io'], sharedMailboxes: shared, campaignSenders: withSales, leadTenants: [], contactTenants: [C, B] })).toEqual([C]);
   });
   it('a reply to a campaign from_email applies only to the owning organisation, and only if it knows the sender', () => {
-    expect(optOutTenants({ recipients: ['outreach@a.com'], sharedMailboxes: OUTREACH_OPTOUT_MAILBOXES, campaignSenders, knownTenants: [A, B] })).toEqual([A]);
-    expect(optOutTenants({ recipients: ['outreach@a.com'], sharedMailboxes: OUTREACH_OPTOUT_MAILBOXES, campaignSenders, knownTenants: [B] })).toEqual([]);
+    expect(optOutTenants({ recipients: ['outreach@a.com'], sharedMailboxes: shared, campaignSenders, leadTenants: [], contactTenants: [A, B] })).toEqual([A]);
+    expect(optOutTenants({ recipients: ['outreach@a.com'], sharedMailboxes: shared, campaignSenders, leadTenants: [A], contactTenants: [] })).toEqual([A]);
+    expect(optOutTenants({ recipients: ['outreach@a.com'], sharedMailboxes: shared, campaignSenders, leadTenants: [B], contactTenants: [B] })).toEqual([]);
   });
   it('never invents an organisation for an unknown sender or an unrelated recipient', () => {
-    expect(optOutTenants({ recipients: ['sales@merchanthaus.io', 'outreach@a.com'], sharedMailboxes: OUTREACH_OPTOUT_MAILBOXES, campaignSenders, knownTenants: [] })).toEqual([]);
-    expect(optOutTenants({ recipients: ['someone@else.com'], sharedMailboxes: OUTREACH_OPTOUT_MAILBOXES, campaignSenders, knownTenants: [A, B] })).toEqual([]);
+    expect(optOutTenants({ recipients: ['sales@merchanthaus.io', 'outreach@a.com'], sharedMailboxes: shared, campaignSenders, leadTenants: [], contactTenants: [] })).toEqual([]);
+    expect(optOutTenants({ recipients: ['someone@else.com'], sharedMailboxes: shared, campaignSenders, leadTenants: [A], contactTenants: [A, B] })).toEqual([]);
   });
 });

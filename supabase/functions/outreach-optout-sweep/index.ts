@@ -53,7 +53,7 @@ const corsHeaders = {
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { ...corsHeaders, "Content-Type": "application/json" } });
 
-const MAILBOX_HEADERS = ["From", "Reply-To", "Subject", "To", "Cc", "Delivered-To"];
+const MAILBOX_HEADERS = ["From", "Reply-To", "Subject", "To", "Cc", "Delivered-To", "Message-ID", "Date"];
 const CADENCE_HEADERS = ["From", "Subject"];
 const MAILBOX_MAX_MESSAGES = 50;
 const CADENCE_MAX_MESSAGES = 10;
@@ -86,7 +86,8 @@ async function mailboxPass(admin: SupabaseClient, days: number) {
   const { data: tokens, error } = await admin.from("google_calendar_tokens").select(GMAIL_TOKEN_COLUMNS).ilike("scopes", "%gmail%");
   if (error) throw new Error(`Could not load Gmail tokens: ${error.message}`);
 
-  // The same message reaches every member of a Google Group; judge it once.
+  // The same message reaches every member of a Google Group; judge it once
+  // (keyed by Message-ID, see below).
   const seen = new Set<string>();
   for (const token of (tokens ?? []) as GmailTokenRow[]) {
     if (!hasGmailScope(token)) continue;
@@ -106,7 +107,13 @@ async function mailboxPass(admin: SupabaseClient, days: number) {
             ...parseAddressList(header(message, "Cc")),
             ...parseAddressList(header(message, "Delivered-To")),
           ];
-          const key = `${sender}|${[...new Set(recipients)].sort().join(",")}`;
+          // Every member of a Google Group holds a copy of the same message, and
+          // their Delivered-To differs, so it is not part of the key. Message-ID
+          // identifies the message itself; without one, sender + subject + Date.
+          const messageId = (header(message, "Message-ID") ?? "").trim();
+          const key = messageId
+            ? `id:${messageId}`
+            : `h:${sender}|${header(message, "Subject") ?? ""}|${header(message, "Date") ?? ""}`;
           if (seen.has(key)) continue;
           seen.add(key);
           counts.optOuts++;

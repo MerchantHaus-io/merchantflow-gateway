@@ -179,19 +179,34 @@ export const OUTREACH_OPTOUT_MAILBOXES: readonly string[] = ['sales@merchanthaus
 const OWN_DOMAIN = '@merchanthaus.io';
 
 /**
+ * A strict, already-lower-cased address. The local part allows the RFC 5322
+ * atom characters EXCEPT `*` and `%` (PostgREST / SQL LIKE wildcards) in
+ * dot-separated runs; the domain needs at least two dotted labels of
+ * [a-z0-9-] that do not start or end with '-'. Inbound addresses are used to
+ * look up contacts, so anything that could act as a pattern is refused here.
+ */
+const STRICT_LOCAL = /^[a-z0-9!#$&'+/=?^_`{|}~-]+(?:\.[a-z0-9!#$&'+/=?^_`{|}~-]+)*$/;
+const STRICT_DOMAIN = /^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/;
+export function isStrictEmail(value: string): boolean {
+  if (value.length > 254) return false;
+  const at = value.indexOf('@');
+  if (at <= 0 || at !== value.lastIndexOf('@')) return false;
+  const local = value.slice(0, at);
+  return local.length <= 64 && STRICT_LOCAL.test(local) && STRICT_DOMAIN.test(value.slice(at + 1));
+}
+
+/**
  * The address in a single mailbox header value: `"Name" <a@b>`, `Name <a@b>`,
  * `<a@b>` or a bare `a@b` (a `mailto:` prefix is tolerated). Normalised with
- * normalizeOutreachEmail; null when there is no single plausible address.
+ * normalizeOutreachEmail; null unless the result passes isStrictEmail (no
+ * wildcards, whitespace, quotes or commas; dotted domain).
  */
 export function parseMailboxAddress(header: string | null | undefined): string | null {
   if (typeof header !== 'string') return null;
   const angle = header.match(/<([^<>]*)>/);
   const candidate = (angle ? angle[1] : header).trim().replace(/^mailto:/i, '');
-  if (!candidate || /[\s,;<>"()[\]]/.test(candidate)) return null;
   const email = normalizeOutreachEmail(candidate);
-  if (!email) return null;
-  const at = email.indexOf('@');
-  if (at !== email.lastIndexOf('@') || at === email.length - 1) return null;
+  if (!email || !isStrictEmail(email)) return null;
   return email;
 }
 
@@ -263,21 +278,27 @@ export async function recordOptOut(client: SuppressionInsertClient, tenantId: st
 export type CampaignSender = { tenant_id: string; from_email: string | null };
 
 /**
- * Which organisations an inbound opt-out applies to. `knownTenants` are the
- * organisations where the sender is an outreach contact or a lead's contact.
- *  - Sent to a shared mailbox (sales@): every organisation that knows the sender,
- *    since send-lead-outreach mails leads of any organisation from it.
+ * Which organisations an inbound opt-out applies to.
+ *  - `leadTenants`: organisations where the sender is a `contacts` row linked to
+ *    an `opportunities` row in the same organisation (the link send-lead-outreach
+ *    checks before it mails from sales@).
+ *  - `contactTenants`: organisations where the sender is an outreach_contacts row.
+ * Rules:
+ *  - Sent to a shared mailbox (sales@): only the lead organisations. sales@ only
+ *    ever mails leads, so being a campaign contact somewhere is not enough.
  *  - Sent to a campaign's from_email: only organisations that own a campaign with
- *    that from_email AND know the sender.
+ *    that from_email AND know the sender (lead or outreach contact). A campaign
+ *    whose from_email is sales@ qualifies through this rule too.
  * Nothing else: an organisation is never inferred without the sender being its
  * contact, and an empty result means the caller logs and skips.
  */
-export function optOutTenants(input: { recipients: readonly string[]; sharedMailboxes: readonly string[]; campaignSenders: readonly CampaignSender[]; knownTenants: readonly string[] }): string[] {
+export function optOutTenants(input: { recipients: readonly string[]; sharedMailboxes: readonly string[]; campaignSenders: readonly CampaignSender[]; leadTenants: readonly string[]; contactTenants: readonly string[] }): string[] {
   const recipients = new Set(input.recipients.map(r => normalizeOutreachEmail(r)).filter((r): r is string => Boolean(r)));
-  const known = new Set(input.knownTenants.filter(Boolean));
+  const leads = new Set(input.leadTenants.filter(Boolean));
+  const known = new Set([...leads, ...input.contactTenants.filter(Boolean)]);
   const result = new Set<string>();
   if (input.sharedMailboxes.some(m => { const n = normalizeOutreachEmail(m); return n !== null && recipients.has(n); })) {
-    for (const tenant of known) result.add(tenant);
+    for (const tenant of leads) result.add(tenant);
   }
   for (const campaign of input.campaignSenders) {
     const address = normalizeOutreachEmail(campaign.from_email);
