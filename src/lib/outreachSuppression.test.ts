@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { isAddressSuppressed, isUnsubscribeRequest, isUniqueViolation, normalizeOutreachEmail, type RpcClient } from '../../supabase/functions/_shared/outreach-suppression';
+import { OUTREACH_OPTOUT_MAILBOXES, isAddressSuppressed, isStrictEmail, isUnsubscribeRequest, isUniqueViolation, normalizeOutreachEmail, optOutSender, optOutTenants, parseAddressList, parseMailboxAddress, recordOptOut, type RpcClient, type SuppressionInsertClient } from '../../supabase/functions/_shared/outreach-suppression';
 
 describe('normalizeOutreachEmail', () => {
   it('trims and lower-cases', () => {
@@ -159,5 +159,146 @@ describe('isAddressSuppressed', () => {
     await expect(isAddressSuppressed(client, '', 'a@b.co')).rejects.toThrow(/organisation/);
     await expect(isAddressSuppressed(client, tenant, 'not-an-email')).rejects.toThrow(/email/);
     expect(calls).toHaveLength(0);
+  });
+});
+
+describe('parseMailboxAddress', () => {
+  it.each([
+    ['"Jane Doe" <Jane@Example.com>', 'jane@example.com'],
+    ['Jane Doe <jane@example.com>', 'jane@example.com'],
+    ['"Doe, Jane" <jane@example.com>', 'jane@example.com'],
+    ['<jane@example.com>', 'jane@example.com'],
+    ['  JANE@example.com ', 'jane@example.com'],
+    ['mailto:jane@example.com', 'jane@example.com'],
+  ])('%j -> %j', (header, expected) => {
+    expect(parseMailboxAddress(header)).toBe(expected);
+  });
+
+  it.each([null, undefined, '', '   ', 'Jane Doe', '<>', '@example.com', 'jane@', 'a@b@c.com', 'jane doe@example.com', 'a@b.com, c@d.com'])('%j -> null', header => {
+    expect(parseMailboxAddress(header)).toBeNull();
+  });
+
+  // These would act as LIKE / PostgREST patterns in a contact lookup.
+  it.each(['*@*', '*@gmail.com', 'a*b@x.com', 'a%b@x.com', '%@x.com', 'Jane <*@*>', 'jane@*.com', 'jane@x', 'jane@localhost', 'jane@-x.com', 'jane@x-.com', 'jane@x..com', '.jane@x.com', 'jane.@x.com', 'ja..ne@x.com', 'ja"ne@x.com', 'ja,ne@x.com', 'ja\\ne@x.com'])('wildcard / non-strict %j -> null', header => {
+    expect(parseMailboxAddress(header)).toBeNull();
+  });
+
+  it('keeps legitimate atom characters and underscores', () => {
+    expect(parseMailboxAddress("O'Brien+news_1@Mail.Example.co.uk")).toBe("o'brien+news_1@mail.example.co.uk");
+  });
+});
+
+describe('isStrictEmail', () => {
+  it('accepts plain addresses and rejects wildcards and undotted domains', () => {
+    expect(isStrictEmail('jane.doe@example.com')).toBe(true);
+    for (const v of ['*@*', '*@gmail.com', 'a%b@x.com', 'jane@x', 'jane@@x.com', `${'a'.repeat(65)}@x.com`]) expect(isStrictEmail(v)).toBe(false);
+  });
+});
+
+describe('parseAddressList', () => {
+  it('splits on commas outside quotes and angle brackets, normalises and de-duplicates', () => {
+    expect(parseAddressList('"Doe, Jane" <Jane@x.com>, sales@merchanthaus.io; <JANE@x.com>, bogus')).toEqual(['jane@x.com', 'sales@merchanthaus.io']);
+  });
+  it('returns [] for empty input', () => {
+    expect(parseAddressList(null)).toEqual([]);
+    expect(parseAddressList('')).toEqual([]);
+  });
+});
+
+describe('optOutSender', () => {
+  const mailboxes = [...OUTREACH_OPTOUT_MAILBOXES, 'Outreach@Partner.com'];
+
+  it('defaults the shared mailbox list to sales@', () => {
+    expect(OUTREACH_OPTOUT_MAILBOXES).toEqual(['sales@merchanthaus.io']);
+  });
+  it('returns the From address for a direct reply', () => {
+    expect(optOutSender('Jane <Jane@Example.com>', null, mailboxes)).toBe('jane@example.com');
+  });
+  it('ignores Reply-To when From is external', () => {
+    expect(optOutSender('jane@example.com', 'other@example.com', mailboxes)).toBe('jane@example.com');
+  });
+  it('uses Reply-To when a Google Group rewrote From to our mailbox', () => {
+    expect(optOutSender("'Jane Doe' via Sales <sales@merchanthaus.io>", 'Jane Doe <jane@example.com>', mailboxes)).toBe('jane@example.com');
+    expect(optOutSender('outreach@partner.com', 'jane@example.com', mailboxes)).toBe('jane@example.com');
+  });
+  it('never returns one of our mailboxes or a merchanthaus.io address', () => {
+    expect(optOutSender('sales@merchanthaus.io', null, mailboxes)).toBeNull();
+    expect(optOutSender('sales@merchanthaus.io', 'sales@merchanthaus.io', mailboxes)).toBeNull();
+    expect(optOutSender('sales@merchanthaus.io', 'rep@merchanthaus.io', mailboxes)).toBeNull();
+    expect(optOutSender('Rep <Rep@MerchantHaus.io>', 'jane@example.com', mailboxes)).toBeNull();
+    expect(optOutSender('outreach@partner.com', 'outreach@partner.com', mailboxes)).toBeNull();
+  });
+  it('returns null without a usable From', () => {
+    expect(optOutSender(null, 'jane@example.com', mailboxes)).toBeNull();
+    expect(optOutSender('', 'jane@example.com', mailboxes)).toBeNull();
+    expect(optOutSender('Jane Doe', 'jane@example.com', mailboxes)).toBeNull();
+  });
+  it('refuses wildcard senders in From or in a group-rewritten Reply-To', () => {
+    expect(optOutSender('*@*', null, mailboxes)).toBeNull();
+    expect(optOutSender('Someone <*@gmail.com>', null, mailboxes)).toBeNull();
+    expect(optOutSender('a%b@x.com', null, mailboxes)).toBeNull();
+    expect(optOutSender('sales@merchanthaus.io', '*@*', mailboxes)).toBeNull();
+    expect(optOutSender('sales@merchanthaus.io', 'a%b@x.com', mailboxes)).toBeNull();
+  });
+});
+
+describe('recordOptOut', () => {
+  const tenant = '00000000-0000-0000-0000-000000000001';
+  const fake = (error: unknown) => {
+    const calls: { table: string; row: Record<string, unknown> }[] = [];
+    const client: SuppressionInsertClient = { from: table => ({ insert: row => { calls.push({ table, row }); return Promise.resolve({ error }); } }) };
+    return { client, calls };
+  };
+
+  it('inserts an unsubscribe row with the normalised address and the given source', async () => {
+    const { client, calls } = fake(null);
+    await expect(recordOptOut(client, tenant, ' Jane@Example.COM ', 'inbound_mailbox')).resolves.toBe('inserted');
+    expect(calls).toEqual([{ table: 'outreach_suppressions', row: { tenant_id: tenant, email: 'jane@example.com', reason: 'unsubscribe', source: 'inbound_mailbox' } }]);
+  });
+  it('treats a unique violation as already suppressed', async () => {
+    await expect(recordOptOut(fake({ code: '23505', message: 'duplicate key' }).client, tenant, 'a@b.co', 'reply_sweep')).resolves.toBe('exists');
+  });
+  it('writes nothing for an unusable address or a missing tenant', async () => {
+    const { client, calls } = fake(null);
+    await expect(recordOptOut(client, tenant, 'not-an-email', 'reply_sweep')).resolves.toBe('invalid');
+    await expect(recordOptOut(client, tenant, null, 'reply_sweep')).resolves.toBe('invalid');
+    await expect(recordOptOut(client, null, 'a@b.co', 'reply_sweep')).resolves.toBe('invalid');
+    expect(calls).toHaveLength(0);
+  });
+  it('throws on any other database error', async () => {
+    await expect(recordOptOut(fake({ code: '42501', message: 'permission denied' }).client, tenant, 'a@b.co', 'reply_sweep')).rejects.toThrow(/permission denied/);
+  });
+});
+
+describe('optOutTenants', () => {
+  const A = 'tenant-a';
+  const B = 'tenant-b';
+  const C = 'tenant-c';
+  const shared = OUTREACH_OPTOUT_MAILBOXES;
+  const campaignSenders = [
+    { tenant_id: A, from_email: 'Outreach@A.com' },
+    { tenant_id: B, from_email: 'hello@b.com' },
+    { tenant_id: C, from_email: null },
+  ];
+
+  it('a reply to sales@ applies only to organisations where the sender is a lead (contact linked to an opportunity)', () => {
+    expect(optOutTenants({ recipients: ['sales@merchanthaus.io'], sharedMailboxes: shared, campaignSenders, leadTenants: [B, A, A], contactTenants: [] })).toEqual([A, B]);
+  });
+  it('being only an outreach contact is not enough for a reply to sales@', () => {
+    expect(optOutTenants({ recipients: ['sales@merchanthaus.io'], sharedMailboxes: shared, campaignSenders, leadTenants: [], contactTenants: [A, B] })).toEqual([]);
+    expect(optOutTenants({ recipients: ['sales@merchanthaus.io'], sharedMailboxes: shared, campaignSenders, leadTenants: [A], contactTenants: [B] })).toEqual([A]);
+  });
+  it('a campaign whose from_email is sales@ still qualifies through the campaign rule', () => {
+    const withSales = [...campaignSenders, { tenant_id: C, from_email: 'Sales@MerchantHaus.io' }];
+    expect(optOutTenants({ recipients: ['sales@merchanthaus.io'], sharedMailboxes: shared, campaignSenders: withSales, leadTenants: [], contactTenants: [C, B] })).toEqual([C]);
+  });
+  it('a reply to a campaign from_email applies only to the owning organisation, and only if it knows the sender', () => {
+    expect(optOutTenants({ recipients: ['outreach@a.com'], sharedMailboxes: shared, campaignSenders, leadTenants: [], contactTenants: [A, B] })).toEqual([A]);
+    expect(optOutTenants({ recipients: ['outreach@a.com'], sharedMailboxes: shared, campaignSenders, leadTenants: [A], contactTenants: [] })).toEqual([A]);
+    expect(optOutTenants({ recipients: ['outreach@a.com'], sharedMailboxes: shared, campaignSenders, leadTenants: [B], contactTenants: [B] })).toEqual([]);
+  });
+  it('never invents an organisation for an unknown sender or an unrelated recipient', () => {
+    expect(optOutTenants({ recipients: ['sales@merchanthaus.io', 'outreach@a.com'], sharedMailboxes: shared, campaignSenders, leadTenants: [], contactTenants: [] })).toEqual([]);
+    expect(optOutTenants({ recipients: ['someone@else.com'], sharedMailboxes: shared, campaignSenders, leadTenants: [A], contactTenants: [A, B] })).toEqual([]);
   });
 });

@@ -165,6 +165,53 @@ was created the same way in 0001 and is likely in the same state (not checked).
 **Where:** `drizzle/migrations/0001_outreach_twelve_touch_foundation.sql` (outreach_enrollments / outreach_touches grants)
 **Why not fixed:** outside the 0006 item; needs its own migration (REVOKE ALL then re-GRANT)
 **Severity:** real
+
+## 30 Nov 2026 — inbound opt-out item
+
+**What:** The CLAUDE.md baselines table is stale. Measured on this branch with
+the inbound opt-out change stashed: `npx vitest run` = 503 passing / 36 files
+(table says 413 / 33), `npm run lint` = 0 errors / 314 warnings (table says 323).
+Both moved on commits before this item; the item itself adds 32 tests (all in
+`src/lib/outreachSuppression.test.ts`) and 0 warnings.
+**Where:** `CLAUDE.md` -> "Baselines" table
+**Why not fixed:** edge-function-only session; re-dating CLAUDE.md is not this item
+**Severity:** cosmetic (but it will make a critic misread a regression)
+
+**What:** `resend-outreach-webhook` and `quo-webhook` fail OPEN when their
+secret is unset (`webhook-verify.ts` returns ok with reason "unconfigured"), and
+`support-inbound-email`'s own SUPPORT_INBOUND_SECRET check does the same. The new `outreach-inbound-optout` fails
+closed by checking the env var itself first; the shared helper was left alone.
+**Where:** `supabase/functions/_shared/webhook-verify.ts`
+**Why not fixed:** changing the shared helper would alter other live endpoints
+**Severity:** real if any of those secrets is unset in production
+
+**OPEN — schedule `outreach-optout-sweep`.** The function exists but nothing
+calls it. Scheduling needs a pg_cron job that sends `x-cron-secret` (CRON_SECRET
+or a row in `internal_cron_tokens`), which is a migration — so it has to happen
+in a migration-only session, never alongside these edge-function changes.
+**Where:** new migration; `supabase/functions/outreach-optout-sweep/index.ts`
+**Severity:** real (until scheduled, cadence and mailbox opt-outs are not swept)
+
+**OPEN — does sales@ reach Resend at all?** Unverified whether
+sales@merchanthaus.io's MX routes to Resend inbound. It looks like a Google
+Group, in which case `outreach-inbound-optout` never fires for sales@ replies
+and the sweep's Gmail mailbox pass (a connected member of the group) is the only
+live path. Needs a human to check DNS / Google Workspace group settings.
+**Where:** ops / DNS; `supabase/functions/outreach-inbound-optout/index.ts`
+**Severity:** real
+
+**Known limit — sweep pagination.** The mailbox pass reads at most 50 messages
+per token per run and the cadence pass at most 200 enrolments (10 messages
+each); there is no `pageToken` follow-up, so a backlog beyond that waits for
+later runs or is missed once it ages out of the window.
+**Where:** `supabase/functions/outreach-optout-sweep/index.ts`
+**Severity:** minor at current volume
+
+**Known limit — spoofed senders.** A forged From (or group Reply-To) saying
+"unsubscribe" suppresses that address. Same exposure as the existing reply
+detection; the failure direction is "stop mailing", not "mail someone".
+**Where:** `outreach-inbound-optout`, `outreach-optout-sweep`
+
 **Resolution:** the 30 Nov production check confirmed `outreach_touches` was in
 the same state, and the sweep also found `authenticated` holding TRUNCATE on
 `public.user_roles` (0000 REVOKEd from anon only); 0012 resets it.
