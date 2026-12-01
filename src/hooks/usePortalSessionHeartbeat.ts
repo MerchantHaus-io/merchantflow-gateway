@@ -7,7 +7,9 @@ const HEARTBEAT_MS = 60_000;
 /**
  * Keeps the current `user_sessions` row fresh while a partner is inside the
  * portal, so time-on-portal is known even when they close the tab instead of
- * signing out. Writes `logged_out_at` (last seen) and `duration_minutes`.
+ * signing out. Writes `logged_out_at` (last seen) only — `duration_minutes` is
+ * a generated column the database derives from `logged_out_at - logged_in_at`,
+ * so it must never be written from the client.
  *
  * Skipped in admin impersonation tabs — an admin looking around must not show
  * up as partner activity.
@@ -22,31 +24,12 @@ export function usePortalSessionHeartbeat(enabled: boolean) {
     if (!sessionId) return;
 
     let cancelled = false;
-    let startedAt: number | null = null;
 
     const touch = async () => {
       if (cancelled) return;
-      if (startedAt === null) {
-        const { data, error } = await supabase
-          .from('user_sessions')
-          .select('logged_in_at')
-          .eq('id', sessionId)
-          .maybeSingle();
-        if (error || !data?.logged_in_at) return;
-        startedAt = new Date(data.logged_in_at).getTime();
-        if (!Number.isFinite(startedAt)) {
-          startedAt = null;
-          return;
-        }
-      }
-      const now = Date.now();
-      const minutes = Math.max(0, Math.round((now - startedAt) / 60000));
       await supabase
         .from('user_sessions')
-        .update({
-          logged_out_at: new Date(now).toISOString(),
-          duration_minutes: minutes,
-        })
+        .update({ logged_out_at: new Date().toISOString() })
         .eq('id', sessionId);
     };
 
