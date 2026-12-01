@@ -63,6 +63,12 @@ describe('threadParentIssue', () => {
     expect(threadParentIssue({ touch_number: 1, status: 'pending', thread_touch: null }, [])).toBeNull();
     expect(threadParentIssue(touch5, [parent({}), touch5])).toBeNull();
   });
+  it('allows a parent marked done by hand: the server sends a new email instead of a reply', () => {
+    expect(threadParentIssue(touch5, [parent({ provider_message_id: 'manual:t2', provider_thread_id: null })])).toBeNull();
+  });
+  it('still blocks a completed parent with no message on record', () => {
+    expect(threadParentIssue(touch5, [parent({ provider_message_id: null, provider_thread_id: null })])).toMatch(/no confirmed Gmail message/);
+  });
   it('flags a skipped parent and points to Skip', () => {
     const issue = threadParentIssue(touch5, [parent({ status: 'skipped', provider_message_id: null, provider_thread_id: null })]);
     expect(issue).toBe('Touch 2 was skipped, so there is no thread to reply in. Add a reason and Skip this touch below.');
