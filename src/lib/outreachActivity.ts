@@ -15,6 +15,7 @@ export type TimelineContact = Pick<Tables<'outreach_contacts'>, 'replied_at' | '
 const TOTAL_TOUCHES = 12;
 
 export const OUTCOME_LABELS: Record<string, string> = {
+  connection_requested: 'Connection request sent',
   no_answer: 'No answer',
   voicemail: 'Voicemail left',
   connected: 'Connected',
@@ -24,6 +25,8 @@ export const OUTCOME_LABELS: Record<string, string> = {
   not_interested: 'Not interested',
   replied: 'Replied',
   sent: 'Sent',
+  completed_manually: 'Marked done manually',
+  synced_from_gmail: 'Found in Gmail Sent',
 };
 
 export function outcomeLabel(outcome: string | null | undefined): string | undefined {
@@ -93,7 +96,7 @@ export function buildTimeline(enrollment: TimelineEnrollment, touches: TimelineT
     const at = touch.completed_at || touch.updated_at;
     const outcome = outcomeLabel(touch.outcome);
     if (touch.channel === 'email') {
-      push({ at, kind: 'email_sent', title: `${label(touch)} · email sent`, detail: touch.subject || '', ...(outcome ? { outcome } : {}), ...(by ? { by } : {}) }, touch.touch_number);
+      push({ at, kind: 'email_sent', title: `${label(touch)} · ${touch.outcome === 'completed_manually' ? 'marked done (sent outside the app)' : 'email sent'}`, detail: touch.subject || '', ...(outcome ? { outcome } : {}), ...(by ? { by } : {}) }, touch.touch_number);
     } else {
       const ref = touch.provider_message_id ? `Ref: ${touch.provider_message_id}` : '';
       push({ at, kind: touch.channel === 'linkedin' ? 'linkedin' : 'call', title: label(touch), detail: [text, ref].filter(Boolean).join('\n'), ...(outcome ? { outcome } : {}), ...(by ? { by } : {}) }, touch.touch_number);

@@ -18,7 +18,11 @@
 // overwriting edited drafts). Swapping this file does not remove those.
 // ============================================================================
 
-export const OUTREACH_AI_LOGIC_VERSION = 'merchanthaus-sdr-research/2026-11-24.2';
+export const OUTREACH_AI_LOGIC_VERSION = 'merchanthaus-sdr-research/2026-11-30.1';
+
+/** Touch 1 is not drafted: it only records that the LinkedIn connection request was sent. */
+export const TOUCH_1_SUBJECT = 'LinkedIn connection request';
+export const TOUCH_1_TEXT = 'Send a LinkedIn connection request with no note, then mark it sent.';
 
 export interface ResearchTouch {
   touch_number: number;
@@ -90,7 +94,7 @@ export function buildResearchInstructions({ host, senderName }: ResearchInstruct
 
     'F. THE 12 DRAFTS',
     '24. Create exactly 12 editable drafts, touch_number 1 to 12, matching each supplied touch, in this order. For non-email touches the subject is a short internal label (for example "LinkedIn connect note").',
-    ' 1 LinkedIn connect note: under 200 characters, why connecting makes sense, no pitch, no question.',
+    ` 1 LinkedIn connection request: send the request only, with no note and no message. Use subject "${TOUCH_1_SUBJECT}" and text exactly "${TOUCH_1_TEXT}".`,
     ' 2 Email, new thread: researched detail, why it matters, one line offering Darryn\'s second opinion, one low-effort question.',
     ' 3 Voicemail under 20 seconds (about 45 words): name, company, "the reason for my call is", point to email 1\'s subject, no callback request.',
     ' 4 LinkedIn comment: you cannot see LinkedIn. Start with "REP: Comment only if <the contact\'s first name> or the company posted in the last 30 days on a related topic. Otherwise skip." Then, on a new line starting with "Comment:", give a 1 to 2 sentence comment (only the text after "Comment:" is pasted) that adds a useful point, grounded only in a topic from the company\'s own site. Never claim a post exists. No pitch.',

@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import {
-  AlertCircle, ArrowRight, CalendarDays, Check, Clock, Mail, Plus, Search, TrendingDown, TrendingUp, UserPlus,
+  AlertCircle, ArrowRight, CalendarDays, Check, Clock, Linkedin, Mail, Phone, Plus, Search, TrendingDown, TrendingUp, UserPlus,
 } from "lucide-react";
 import { AppLayout } from "@/components/AppLayout";
 import { Button } from "@/components/ui/button";
@@ -16,6 +16,9 @@ import { type AttentionTone } from "@/lib/dealAttention";
 import { cn } from "@/lib/utils";
 import { SentEmailDialog } from "@/components/SentEmailDialog";
 import { isViewableEmailActivity } from "@/lib/emailActivity";
+import { useHomeOutreach } from "@/hooks/useHomeOutreach";
+import type { HomeOutreach, HomeOutreachItem } from "@/lib/outreachHome";
+import { ctDate } from "@/lib/outreachCadence";
 
 /** "Today" / "Yesterday" / "2 Nov" (plus year when not this year). */
 function activityDayLabel(iso: string): string {
@@ -787,6 +790,142 @@ const JUMP: { title: string; links: [string, string][] }[] = [
   ]},
 ];
 
+const CHANNEL_ICON: Record<string, typeof Mail> = { email: Mail, call: Phone, linkedin: Linkedin };
+const CHANNEL_LABEL: Record<string, string> = { email: "Email", call: "Call", linkedin: "LinkedIn" };
+const OUTREACH_ROWS = 8;
+
+const cadenceLink = (item: Pick<HomeOutreachItem, "campaignId" | "enrollmentId">) =>
+  `/outreach/${item.campaignId}?enrollment=${encodeURIComponent(item.enrollmentId)}`;
+
+/** One count in the outreach strip. The word carries the state as well as the hue. */
+function OutreachStat({ label, value, note, tone }: { label: string; value: number; note: string; tone: "critical" | "soon" | "steady" }) {
+  const hot = value > 0 && tone !== "steady";
+  return (
+    <div className={cn("rounded-lg border bg-card/60 px-3 py-2.5", hot && tone === "critical" ? "border-primary/45" : hot ? "border-warning/45" : "border-border/55")}>
+      <div className="font-display text-[9.5px] uppercase tracking-[0.13em] text-muted-foreground">{label}</div>
+      <div className={cn("font-display text-[22px] font-bold leading-tight tabular-nums", hot && (tone === "critical" ? "text-primary" : "text-warning"))}>
+        {value}
+      </div>
+      <div className="text-[11px] text-muted-foreground">{note}</div>
+    </div>
+  );
+}
+
+function OutreachTaskRow({ item }: { item: HomeOutreachItem }) {
+  const navigate = useNavigate();
+  const Icon = CHANNEL_ICON[item.channel] ?? Mail;
+  const tone: AttentionTone = item.overdue ? "critical" : "soon";
+  return (
+    <div className="grid grid-cols-[3px_minmax(0,1fr)_auto] sm:grid-cols-[3px_minmax(0,1.4fr)_minmax(0,1fr)_auto] items-center gap-x-3.5 pr-3.5 min-h-[52px] border-b border-border/50 last:border-0 hover:bg-muted/40 transition-colors">
+      <div className={cn("self-stretch w-[3px]", TONE_RULE[tone])} aria-hidden />
+      <button onClick={() => navigate(cadenceLink(item))} className="text-left py-2 pl-3.5 min-w-0">
+        <div className="text-[13px] font-semibold tracking-[-0.01em] truncate">{item.company || item.contactName}</div>
+        <div className="text-xs text-muted-foreground flex items-center gap-1.5 mt-px truncate">
+          <Icon className="h-3 w-3 shrink-0 text-primary" aria-hidden />
+          <span className="truncate">
+            {CHANNEL_LABEL[item.channel] ?? item.channel} · touch {item.touchNumber}/12 · {item.title}
+          </span>
+        </div>
+      </button>
+      <div className="py-2 min-w-0 hidden sm:block">
+        <div className="text-xs text-muted-foreground truncate">{item.campaignName}</div>
+        <div className={cn("font-display text-[10px] uppercase tracking-[0.08em] mt-0.5", TONE_TEXT[tone])}>
+          {item.overdue ? "Overdue" : "Due today"} · {ctDate(item.dueAt)}
+        </div>
+      </div>
+      <Button size="sm" variant="outline" className="h-8 text-xs" onClick={() => navigate(cadenceLink(item))}>
+        Work
+      </Button>
+    </div>
+  );
+}
+
+/**
+ * The rep's outreach cadences, across every campaign: what is overdue, what is
+ * owed before end of day (Chicago), and what lands this week. Counts come from
+ * the same queue functions the Outreach task queue uses.
+ */
+function OutreachSection({ data, loading, error }: { data: HomeOutreach | null; loading: boolean; error: string | null }) {
+  // Nothing enrolled and nothing wrong: stay out of the way.
+  if (!loading && !error && (!data || data.activeEnrollments === 0)) return null;
+
+  const counts = data?.counts;
+  const laterToday = counts ? counts.today - counts.overdue : 0;
+  const shown = data?.items.slice(0, OUTREACH_ROWS) ?? [];
+  const more = (data?.items.length ?? 0) - shown.length;
+
+  return (
+    <section className="mt-7">
+      <SectionHead title="Outreach" count={counts?.today ?? 0} note="Your cadences · Central time" action="All campaigns" actionTo="/outreach" />
+
+      {error ? (
+        <div role="alert" className="rounded-lg border border-primary/45 bg-primary/10 px-3.5 py-2.5 text-[12.5px]">
+          <b className="font-semibold">Outreach didn't load.</b> <span className="text-muted-foreground">{error}</span>
+        </div>
+      ) : loading || !data || !counts ? (
+        <div className="rounded-lg border border-border/55 bg-card/60 p-8 text-center text-sm text-muted-foreground">Loading your cadences…</div>
+      ) : (
+        <>
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-2.5 mb-2.5">
+            <OutreachStat label="Overdue" value={counts.overdue} note="from before today" tone="critical" />
+            <OutreachStat label="Due today" value={laterToday} note={`${counts.due - counts.overdue} due now`} tone="soon" />
+            <OutreachStat label="Next 7 days" value={data.upcoming} note="scheduled after today" tone="steady" />
+            <OutreachStat label="In cadence" value={data.activeEnrollments} note={`contacts · ${data.campaigns.length} campaign${data.campaigns.length === 1 ? "" : "s"} busy`} tone="steady" />
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)] gap-2.5 items-start">
+            <div className="rounded-lg border border-border/55 bg-card/60 overflow-hidden">
+              {shown.length === 0 ? (
+                <div className="p-8 text-center">
+                  <div className="text-sm font-semibold">No outreach due today.</div>
+                  <div className="text-[12.5px] text-muted-foreground mt-0.5">
+                    {data.upcoming} {data.upcoming === 1 ? "touch is" : "touches are"} scheduled over the next seven days.
+                  </div>
+                </div>
+              ) : (
+                <>
+                  {shown.map((item) => <OutreachTaskRow key={item.touchId} item={item} />)}
+                  {more > 0 && (
+                    <div className="flex items-center gap-2.5 px-3.5 py-2.5 bg-muted/25">
+                      <span className="text-[12.5px] text-muted-foreground">
+                        {more} more due today — work them in order from a campaign's task queue.
+                      </span>
+                      <Link to="/outreach" className="ml-auto text-xs text-muted-foreground hover:text-foreground">Campaigns</Link>
+                    </div>
+                  )}
+                </>
+              )}
+            </div>
+
+            {data.campaigns.length > 0 && (
+              <div className="rounded-lg border border-border/55 bg-card/60 overflow-hidden">
+                <div className="grid grid-cols-[minmax(0,1fr)_52px_52px_52px] gap-x-2 px-3.5 py-1.5 bg-muted/45 border-b border-border/50 font-display text-[9.5px] uppercase tracking-[0.1em] text-muted-foreground">
+                  <span>Campaign</span>
+                  <span className="text-right">Overdue</span>
+                  <span className="text-right">Today</span>
+                  <span className="text-right">7 days</span>
+                </div>
+                {data.campaigns.map((c) => (
+                  <Link
+                    key={c.campaignId}
+                    to={`/outreach/${c.campaignId}`}
+                    className="grid grid-cols-[minmax(0,1fr)_52px_52px_52px] gap-x-2 items-center px-3.5 min-h-[40px] border-b border-border/50 last:border-0 hover:bg-muted/40 transition-colors text-[12.5px]"
+                  >
+                    <span className="truncate font-medium">{c.campaignName}</span>
+                    <span className={cn("text-right font-display tabular-nums", c.overdue ? "text-primary font-bold" : "text-muted-foreground")}>{c.overdue}</span>
+                    <span className={cn("text-right font-display tabular-nums", c.today ? "text-foreground font-bold" : "text-muted-foreground")}>{c.today}</span>
+                    <span className="text-right font-display tabular-nums text-muted-foreground">{c.upcoming}</span>
+                  </Link>
+                ))}
+              </div>
+            )}
+          </div>
+        </>
+      )}
+    </section>
+  );
+}
+
 export default function Home() {
   const { user } = useAuth();
   const { isAdmin } = useUserRole();
@@ -805,6 +944,7 @@ export default function Home() {
     loading, error, now, today, steady, ladder, counts, activity, deals,
     book, liveMerchants, funnel, coverage, team,
   } = useOperationsHome({ email, name: displayName }, isAdmin && scope === "all");
+  const outreach = useHomeOutreach(user?.id);
 
   const tiles = useMemo(() => {
     const cur = book.current;
@@ -1015,6 +1155,9 @@ export default function Home() {
             )}
           </div>
         </section>
+
+        {/* ── 1b. Outreach cadences ──────────────────────────── */}
+        <OutreachSection data={outreach.data} loading={outreach.loading} error={outreach.error} />
 
         {/* ── 2. At a glance ─────────────────────────────────── */}
         <section className="mt-7">
