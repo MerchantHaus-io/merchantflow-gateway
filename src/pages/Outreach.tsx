@@ -14,9 +14,9 @@ import {
 } from "@/components/ui/alert-dialog";
 import { PageHeader } from "@/components/PageHeader";
 import { EmptyState } from "@/components/EmptyState";
-import { Plus, Trash2, Layers, ChevronRight, Zap } from "lucide-react";
+import { Plus, Trash2, Layers, ChevronRight, Zap, Ban } from "lucide-react";
 import { format } from "date-fns";
-import { useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 
 type Sequence = { id: string; name: string; created_at: string };
@@ -124,7 +124,10 @@ export default function Outreach() {
           description="12-touch sequences · task queue · AI research & drafts"
           color="warning"
           actions={
-            <Button size="sm" className="gap-1.5" onClick={() => setOpen(true)}><Plus className="h-4 w-4" />New sequence</Button>
+            <>
+              <Button asChild size="sm" variant="outline" className="gap-1.5"><Link to="/outreach/suppressions"><Ban className="h-4 w-4" />Suppression list</Link></Button>
+              <Button size="sm" className="gap-1.5" onClick={() => setOpen(true)}><Plus className="h-4 w-4" />New sequence</Button>
+            </>
           }
         />
 
