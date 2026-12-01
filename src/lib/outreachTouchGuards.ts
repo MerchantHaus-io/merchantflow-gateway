@@ -3,6 +3,7 @@
 // these exist so the rep sees why a button is disabled instead of a failed send.
 import { CONNECTION_REQUESTED, LEAD_INTAKE_INTRO_FLAG, manualOutcomeIssue, outreachWindow } from '../../supabase/functions/_shared/outreach-policy';
 import { isUnsubscribeRequest } from '../../supabase/functions/_shared/outreach-suppression';
+import { isManualMessageId } from '../../supabase/functions/_shared/outreach-sync';
 
 const CAPE_TZ = 'Africa/Johannesburg';
 /** South Africa has no DST: SAST is always UTC+2. */
@@ -65,6 +66,8 @@ export function threadParentIssue(touch: ThreadTouchFields | null | undefined, t
       : `Touch ${n} has not been sent yet, so there is no thread to reply in. Send touch ${n} first.`;
   }
   if (parent.status !== 'completed') return `Touch ${n} is ${parent.status}, so there is no thread to reply in. ${SKIP_HINT}`;
+  // Marked done by hand: there is no Gmail thread, so the server sends this one as a new email.
+  if (isManualMessageId(parent.provider_message_id)) return null;
   if (!parent.provider_message_id || parent.provider_message_id.startsWith('sending:') || !parent.provider_thread_id) {
     return `Touch ${n} has no confirmed Gmail message on record, so there is no thread to reply in. ${SKIP_HINT}`;
   }
