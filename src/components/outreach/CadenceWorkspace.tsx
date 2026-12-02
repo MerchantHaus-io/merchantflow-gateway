@@ -33,7 +33,7 @@ import { buildSuppressedSet, chunkSuppressionLookups, isSuppressed, normalizeSup
 import { AlertDialogOverlay, AlertDialogPortal } from '@/components/ui/alert-dialog';
 import { UI_LABELS, touchBlocker, touchSteps } from '@/lib/outreachTouchSteps';
 import { NOTES_MAX, outcomeNotesPrefixLength, isLeadIntakeFlagged, windowBlocksSend, capeDate, capeDates, defaultOutcomeId, findOutcomeOption, formatSendWindow, inSendWindow, isWeekday, nextSendWindow, outcomeIssue, outcomeNotes, outcomeOptions, replyReadsAsOptOut, threadParentIssue } from '@/lib/outreachTouchGuards';
-import { buildProgressReport } from '@/lib/outreachProgressReport';
+import { buildProgressTables, buildProgressWorkbook } from '@/lib/outreachProgressReport';
 import { canDisqualify, disqualifyFromSequence, type DisqualifyClient } from '@/lib/outreachDisqualify';
 
 type Contact = Tables<'outreach_contacts'>;
@@ -148,12 +148,14 @@ export function CadenceWorkspace({ campaignId, contacts, importFile, onImportFil
     if (!row) return <p className="text-sm text-muted-foreground">This contact is no longer in the cadence.</p>;
     return <ContactCadence key={item.touchId} enrollment={row.e} contact={row.c} touches={row.steps} team={team} userId={user?.id} refresh={refresh} onDisqualify={() => setDisqualifyTarget({ e: row.e, c: row.c })} />;
   };
-  function exportReport() {
-    const csvText = buildProgressReport({ name: 'Sequence', enrollments, touches, contacts, assigneeName: e => team.find(m => m.user_id === e.assigned_user_id)?.name || '' });
-    const url = URL.createObjectURL(new Blob([csvText], { type: 'text/csv;charset=utf-8' }));
-    const a = document.createElement('a'); a.href = url; a.download = `sequence-progress-${today()}.csv`; document.body.appendChild(a); a.click(); a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 30000);
-    toast.success(`Progress report exported (${enrollments.length} contacts)`);
+  async function exportReport() {
+    try {
+      const blob = await buildProgressWorkbook(buildProgressTables({ enrollments, touches, contacts, assigneeName: e => team.find(m => m.user_id === e.assigned_user_id)?.name || '' }));
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a'); a.href = url; a.download = `sequence-progress-${today()}.xlsx`; document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 30000);
+      toast.success(`Progress report exported (${enrollments.length} contacts)`);
+    } catch (e) { toast.error(e instanceof Error ? e.message : 'Report could not be built'); }
   }
   const bulkEligible = visible.filter(r => eligibleForResearch(r.e).ok).length;
   const bulkRunning = !!bulkStatus;

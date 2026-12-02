@@ -9,3 +9,13 @@ describe('progress report CSV cells', () => {
     expect(csvCell('=HYPERLINK("x")')).toBe(`"'=HYPERLINK(""x"")"`);
   });
 });
+
+import { buildProgressWorkbook } from './outreachProgressReport';
+import ExcelJS from 'exceljs';
+describe('progress report workbook', () => {
+  it('puts a filter on every column header', async () => {
+    const blob = await buildProgressWorkbook([{ name: 'Contacts', headers: ['A', 'B', 'C'], rows: [['x', 1, 'y']] }]);
+    const wb = new ExcelJS.Workbook(); await wb.xlsx.load(await blob.arrayBuffer());
+    expect(wb.getWorksheet('Contacts')!.autoFilter).toBe('A1:C2');
+  });
+});
