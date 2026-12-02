@@ -26,13 +26,14 @@ import { flaggedTouchesToSkip } from '../../../supabase/functions/_shared/outrea
 import { complianceFooterText } from '../../../supabase/functions/_shared/outreach-compliance';
 import { isManualMessageId, type SyncPlan } from '../../../supabase/functions/_shared/outreach-sync';
 import { Link, useSearchParams } from 'react-router-dom';
-import { Mail, Phone, Linkedin, Upload, UserPlus, UserX, Search, RefreshCw, ArrowRight, Pause, Play, Check, SkipForward, CalendarClock, Sparkles, ExternalLink, Send, Square, AlertCircle, Ban, CheckCheck, Inbox } from 'lucide-react';
+import { Mail, Phone, Linkedin, Upload, UserPlus, UserX, Search, RefreshCw, ArrowRight, Pause, Play, Check, SkipForward, CalendarClock, Sparkles, ExternalLink, Send, Download, Square, AlertCircle, Ban, CheckCheck, Inbox } from 'lucide-react';
 import { guessMapping, previewCsv, readCsv, nextTouch, ctDate, ctInputToUtc, emailIssue, type CsvField } from '@/lib/outreachCadence';
 import { toast } from 'sonner';
 import { buildSuppressedSet, chunkSuppressionLookups, isSuppressed, normalizeSuppressionEmail } from '@/lib/outreachSuppressionList';
 import { AlertDialogOverlay, AlertDialogPortal } from '@/components/ui/alert-dialog';
 import { UI_LABELS, touchBlocker, touchSteps } from '@/lib/outreachTouchSteps';
 import { NOTES_MAX, outcomeNotesPrefixLength, isLeadIntakeFlagged, windowBlocksSend, capeDate, capeDates, defaultOutcomeId, findOutcomeOption, formatSendWindow, inSendWindow, isWeekday, nextSendWindow, outcomeIssue, outcomeNotes, outcomeOptions, replyReadsAsOptOut, threadParentIssue } from '@/lib/outreachTouchGuards';
+import { buildProgressReport } from '@/lib/outreachProgressReport';
 import { canDisqualify, disqualifyFromSequence, type DisqualifyClient } from '@/lib/outreachDisqualify';
 
 type Contact = Tables<'outreach_contacts'>;
@@ -147,6 +148,13 @@ export function CadenceWorkspace({ campaignId, contacts, importFile, onImportFil
     if (!row) return <p className="text-sm text-muted-foreground">This contact is no longer in the cadence.</p>;
     return <ContactCadence key={item.touchId} enrollment={row.e} contact={row.c} touches={row.steps} team={team} userId={user?.id} refresh={refresh} onDisqualify={() => setDisqualifyTarget({ e: row.e, c: row.c })} />;
   };
+  function exportReport() {
+    const csvText = buildProgressReport({ name: 'Sequence', enrollments, touches, contacts, assigneeName: e => team.find(m => m.user_id === e.assigned_user_id)?.name || '' });
+    const url = URL.createObjectURL(new Blob([csvText], { type: 'text/csv;charset=utf-8' }));
+    const a = document.createElement('a'); a.href = url; a.download = `sequence-progress-${today()}.csv`; document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 30000);
+    toast.success(`Progress report exported (${enrollments.length} contacts)`);
+  }
   const bulkEligible = visible.filter(r => eligibleForResearch(r.e).ok).length;
   const bulkRunning = !!bulkStatus;
   async function researchList() {
@@ -271,6 +279,7 @@ export function CadenceWorkspace({ campaignId, contacts, importFile, onImportFil
       <Select value={filter} onValueChange={setFilter}><SelectTrigger className="w-36" aria-label="Cadence status"><SelectValue /></SelectTrigger><SelectContent>{[['due', 'Due now'], ['upcoming', 'Upcoming'], ['all', 'All contacts'], ['paused', 'Paused'], ['replied', 'Replied'], ['completed', 'Completed'], ['disqualified', 'Disqualified']].map(([v, label]) => <SelectItem key={v} value={v}>{label}</SelectItem>)}</SelectContent></Select>
       <div className="relative min-w-40 flex-1"><Search className="absolute left-3 top-3 h-4 w-4 text-muted-foreground" /><Input aria-label="Search cadence" className="pl-9" placeholder="Company, contact or teammate" value={search} onChange={e => setSearch(e.target.value)} /></div>
       <Button variant="outline" size="icon" title="Refresh cadence" aria-label="Refresh cadence" onClick={refresh}><RefreshCw /></Button>
+      <Button variant="outline" disabled={dataQuery.isLoading || !enrollments.length} onClick={exportReport} title="Download a progress report for everyone in this sequence"><Download className="h-4 w-4" />Export report</Button>
       <Button variant="outline" onClick={() => { setImportReport([]); upload.current?.click(); }}><Upload className="h-4 w-4" />CSV</Button>
       <Button variant="outline" disabled={bulkRunning || dataQuery.isLoading || !visible.length} onClick={() => setBulkConfirm(true)} title={`AI research for up to ${BULK_RESEARCH_LIMIT} contacts in this view`}><Sparkles className="h-4 w-4" />Research & draft list</Button>
       <Button onClick={() => setAddOpen(true)} disabled={!team.length}><UserPlus className="h-4 w-4" />Enrol contact</Button>
@@ -288,7 +297,8 @@ export function CadenceWorkspace({ campaignId, contacts, importFile, onImportFil
     <TabsContent value="queue" forceMount aria-labelledby={undefined} aria-label="Task queue" className="mt-0 data-[state=inactive]:hidden">
       <TaskQueue items={queueItems} counts={queueTotals} scope={queueScope} onScope={setQueueScope} channel={queueChannel} onChannel={setQueueChannel} renderTask={renderTask} onExit={() => setView('contacts')} loading={dataQuery.isFetching} />
     </TabsContent>
-    <TabsContent value="performance" className="mt-0">
+    <TabsContent value="performance" className="mt-0 space-y-3">
+      <div className="flex justify-end"><Button variant="outline" size="sm" disabled={dataQuery.isLoading || !enrollments.length} onClick={exportReport}><Download className="h-4 w-4" />Export progress report</Button></div>
       {dataQuery.isLoading ? <div className="py-12 text-center text-muted-foreground" role="status">Loading performance…</div> : <SequenceAnalytics enrollments={enrollments} touches={touches} contacts={contacts} now={new Date(clock)} />}
     </TabsContent>
     </Tabs>
