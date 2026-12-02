@@ -34,6 +34,7 @@
 - [ ] Separate app/function phase: update direct role consumers and bypass paths; intentionally deferred to a separate session under the agreed split.
 
 ## Lead outreach upgrade (Nov 23 2026)
+- [x] Disqualify an active/paused contact from the 12-touch sequence, cancelling remaining steps without adding a suppression; action added to the contact list and drawer with a Disqualified filter. Build, typecheck, lint and 79 targeted tests pass; full browser flow remains unverified after the existing update popup intercepted three attempts before a disposable sequence could be created.
 - [x] TAMI storage foundation: separate address/state, phone groups, links and business/source context added without changing existing access rules. No leads imported.
 - [x] TAMI CSV mapping: separate app/function update implements grouped mapping, expanded paginated contact preview, cleaned phone lists, HTTPS domains, Windows timezone conversion and whitelisted persistence; 26 tests pass, sample validates 13/14 leads and authenticated disposable enrollment saves all field groups with 12 pending touches. Test records removed; no original leads imported or contacted.
 - [ ] TAMI desktop/mobile upload and queue-readback walkthrough: blocked by browser file-upload timeout after three attempts and campaign-heading timeout during separate readback; no full UI verification claimed. Automatic preview build OK; lint 0 errors / 323 inherited warnings; Deno check passed with automatic package resolution.

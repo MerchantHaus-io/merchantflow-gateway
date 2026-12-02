@@ -43,7 +43,7 @@ export function SequenceAnalytics({ enrollments, touches, contacts, now }: Props
   const maxReplies = Math.max(1, ...m.steps.map(s => s.repliesAfterThisStep));
 
   const kpis: { label: string; value: string; hint: string }[] = [
-    { label: 'Enrolled', value: String(m.enrolled), hint: `${m.paused} paused · ${m.finished} finished · ${m.stopped} stopped (bounced/converted) · ${m.notInterested} not interested` },
+    { label: 'Enrolled', value: String(m.enrolled), hint: `${m.paused} paused · ${m.finished} finished · ${m.stopped} stopped (disqualified/bounced/converted) · ${m.notInterested} not interested` },
     { label: 'Active', value: String(m.active), hint: 'Still in the cadence' },
     { label: 'Reply rate', value: pct(m.replyRate), hint: `${m.replied} replied · ${m.positiveOrMaybe} positive/maybe · ${m.notInterested} not interested` },
     { label: 'Meetings booked', value: String(m.meetingsBooked), hint: `${pct(m.meetingRate)} of enrolled` },

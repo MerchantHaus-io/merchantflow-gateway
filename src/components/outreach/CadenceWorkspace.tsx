@@ -26,13 +26,14 @@ import { flaggedTouchesToSkip } from '../../../supabase/functions/_shared/outrea
 import { complianceFooterText } from '../../../supabase/functions/_shared/outreach-compliance';
 import { isManualMessageId, type SyncPlan } from '../../../supabase/functions/_shared/outreach-sync';
 import { Link, useSearchParams } from 'react-router-dom';
-import { Mail, Phone, Linkedin, Upload, UserPlus, Search, RefreshCw, ArrowRight, Pause, Play, Check, SkipForward, CalendarClock, Sparkles, ExternalLink, Send, Square, AlertCircle, Ban, CheckCheck, Inbox } from 'lucide-react';
+import { Mail, Phone, Linkedin, Upload, UserPlus, UserX, Search, RefreshCw, ArrowRight, Pause, Play, Check, SkipForward, CalendarClock, Sparkles, ExternalLink, Send, Square, AlertCircle, Ban, CheckCheck, Inbox } from 'lucide-react';
 import { guessMapping, previewCsv, readCsv, nextTouch, ctDate, ctInputToUtc, emailIssue, type CsvField } from '@/lib/outreachCadence';
 import { toast } from 'sonner';
 import { buildSuppressedSet, chunkSuppressionLookups, isSuppressed, normalizeSuppressionEmail } from '@/lib/outreachSuppressionList';
 import { AlertDialogOverlay, AlertDialogPortal } from '@/components/ui/alert-dialog';
 import { UI_LABELS, touchBlocker, touchSteps } from '@/lib/outreachTouchSteps';
 import { NOTES_MAX, outcomeNotesPrefixLength, isLeadIntakeFlagged, windowBlocksSend, capeDate, capeDates, defaultOutcomeId, findOutcomeOption, formatSendWindow, inSendWindow, isWeekday, nextSendWindow, outcomeIssue, outcomeNotes, outcomeOptions, replyReadsAsOptOut, threadParentIssue } from '@/lib/outreachTouchGuards';
+import { canDisqualify, disqualifyFromSequence, type DisqualifyClient } from '@/lib/outreachDisqualify';
 
 type Contact = Tables<'outreach_contacts'>;
 type Enrollment = Tables<'outreach_enrollments'>;
@@ -82,6 +83,8 @@ export function CadenceWorkspace({ campaignId, contacts, importFile, onImportFil
   const [queueScope, setQueueScope] = useState<QueueScope>('mine'); const [queueChannel, setQueueChannel] = useState<QueueChannelFilter>('all');
   const [clock, setClock] = useState(() => Date.now());
   const [bulkConfirm, setBulkConfirm] = useState(false); const [bulkStatus, setBulkStatus] = useState('');
+  const [disqualifyTarget, setDisqualifyTarget] = useState<{ e: Enrollment; c?: Contact } | null>(null);
+  const [disqualifyBusy, setDisqualifyBusy] = useState(false);
   const bulkAbort = useRef<AbortController | null>(null);
   useEffect(() => { const id = window.setInterval(() => setClock(Date.now()), 60000); return () => window.clearInterval(id); }, []);
   useEffect(() => () => bulkAbort.current?.abort(), []);
@@ -132,6 +135,7 @@ export function CadenceWorkspace({ campaignId, contacts, importFile, onImportFil
     if (filter === 'due' && !(r.e.status === 'active' && r.next && new Date(r.next.due_at) <= new Date())) return false;
     if (filter === 'upcoming' && !(r.e.status === 'active' && r.next && new Date(r.next.due_at) > new Date())) return false;
     if (['paused', 'replied', 'completed'].includes(filter) && r.e.status !== filter) return false;
+    if (filter === 'disqualified' && r.c?.status !== 'disqualified') return false;
     return [r.c?.email, r.c?.company, r.c?.first_name, r.e.assigned_email].some(v => v?.toLowerCase().includes(search.toLowerCase()));
   }).sort((a, b) => (a.next?.due_at || '').localeCompare(b.next?.due_at || ''));
   const current = rows.find(r => r.e.id === selected);
@@ -141,7 +145,7 @@ export function CadenceWorkspace({ campaignId, contacts, importFile, onImportFil
   const renderTask = (item: QueueItem) => {
     const row = rows.find(r => r.e.id === item.enrollmentId);
     if (!row) return <p className="text-sm text-muted-foreground">This contact is no longer in the cadence.</p>;
-    return <ContactCadence key={item.touchId} enrollment={row.e} contact={row.c} touches={row.steps} team={team} userId={user?.id} refresh={refresh} />;
+    return <ContactCadence key={item.touchId} enrollment={row.e} contact={row.c} touches={row.steps} team={team} userId={user?.id} refresh={refresh} onDisqualify={() => setDisqualifyTarget({ e: row.e, c: row.c })} />;
   };
   const bulkEligible = visible.filter(r => eligibleForResearch(r.e).ok).length;
   const bulkRunning = !!bulkStatus;
@@ -224,6 +228,20 @@ export function CadenceWorkspace({ campaignId, contacts, importFile, onImportFil
     catch { toast.error('Contacts saved; refresh the list to see the latest results'); }
     finally { setBusy(false); setProgress(''); }
   }
+  async function disqualify() {
+    if (!disqualifyTarget || disqualifyBusy) return;
+    setDisqualifyBusy(true);
+    try {
+      await disqualifyFromSequence(supabase as unknown as DisqualifyClient, disqualifyTarget.e.id, disqualifyTarget.e.contact_id);
+      await refresh();
+      setDisqualifyTarget(null);
+      setSelected(null);
+      setFilter('disqualified');
+      toast.success('Contact disqualified; remaining sequence steps cancelled');
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'Contact could not be disqualified');
+    } finally { setDisqualifyBusy(false); }
+  }
   return <section className="space-y-5">
     <div className="flex flex-wrap gap-x-8 gap-y-3 border-b border-border pb-4">
       {[
@@ -250,7 +268,7 @@ export function CadenceWorkspace({ campaignId, contacts, importFile, onImportFil
     <TabsContent value="contacts" className="mt-0 space-y-5">
     <div className="flex flex-wrap items-center gap-2">
       <div className="flex border border-border rounded-md"><Button size="sm" variant={scope === 'mine' ? 'secondary' : 'ghost'} onClick={() => setScope('mine')}>Mine</Button><Button size="sm" variant={scope === 'team' ? 'secondary' : 'ghost'} onClick={() => setScope('team')}>Team</Button></div>
-      <Select value={filter} onValueChange={setFilter}><SelectTrigger className="w-36" aria-label="Cadence status"><SelectValue /></SelectTrigger><SelectContent>{[['due', 'Due now'], ['upcoming', 'Upcoming'], ['all', 'All contacts'], ['paused', 'Paused'], ['replied', 'Replied'], ['completed', 'Completed']].map(([v, label]) => <SelectItem key={v} value={v}>{label}</SelectItem>)}</SelectContent></Select>
+      <Select value={filter} onValueChange={setFilter}><SelectTrigger className="w-36" aria-label="Cadence status"><SelectValue /></SelectTrigger><SelectContent>{[['due', 'Due now'], ['upcoming', 'Upcoming'], ['all', 'All contacts'], ['paused', 'Paused'], ['replied', 'Replied'], ['completed', 'Completed'], ['disqualified', 'Disqualified']].map(([v, label]) => <SelectItem key={v} value={v}>{label}</SelectItem>)}</SelectContent></Select>
       <div className="relative min-w-40 flex-1"><Search className="absolute left-3 top-3 h-4 w-4 text-muted-foreground" /><Input aria-label="Search cadence" className="pl-9" placeholder="Company, contact or teammate" value={search} onChange={e => setSearch(e.target.value)} /></div>
       <Button variant="outline" size="icon" title="Refresh cadence" aria-label="Refresh cadence" onClick={refresh}><RefreshCw /></Button>
       <Button variant="outline" onClick={() => { setImportReport([]); upload.current?.click(); }}><Upload className="h-4 w-4" />CSV</Button>
@@ -264,7 +282,7 @@ export function CadenceWorkspace({ campaignId, contacts, importFile, onImportFil
     </div>
     {dataQuery.isLoading ? <div className="py-12 text-center text-muted-foreground">Loading cadence…</div> : !visible.length ? <div className="py-12 border-y border-border text-center"><Mail className="mx-auto mb-3 h-6 w-6 text-muted-foreground" /><h3 className="font-semibold">{enrollments.length ? 'No contacts in this view' : 'No contacts enrolled'}</h3><Button variant="link" onClick={() => enrollments.length ? setFilter('all') : setAddOpen(true)}>{enrollments.length ? 'All contacts' : 'Enrol first contact'}<ArrowRight className="h-4 w-4" /></Button></div> : <div className="overflow-x-auto"><Table><TableHeader><TableRow><TableHead>Company / contact</TableHead><TableHead>Next touch</TableHead><TableHead>Due</TableHead><TableHead>Assigned to</TableHead><TableHead>Progress</TableHead><TableHead>Status</TableHead><TableHead /></TableRow></TableHeader><TableBody>{visible.map(({ e, c, steps, next }) => {
       const Icon = channelIcon[next?.channel as keyof typeof channelIcon] || Check;
-      return <TableRow key={e.id}><TableCell className="max-w-64"><p className="font-semibold break-words">{c?.company || c?.email}</p><p className="text-xs text-muted-foreground break-words">{[c?.first_name, c?.last_name].filter(Boolean).join(' ')} · {c?.email}</p></TableCell><TableCell><span className="flex items-center gap-2 text-sm"><Icon className="h-4 w-4 text-primary shrink-0" />{next ? `${next.touch_number}/12 · ${next.channel === 'call' ? 'Quo call' : next.channel}` : 'Finished'}</span></TableCell><TableCell className="text-xs whitespace-nowrap">{next ? ctDate(next.due_at) : '—'}</TableCell><TableCell className="text-xs">{team.find(m => m.user_id === e.assigned_user_id)?.name || e.assigned_email}</TableCell><TableCell className="text-xs">{steps.filter(t => ['completed', 'skipped'].includes(t.status)).length}/12</TableCell><TableCell><Badge variant={e.status === 'active' ? 'secondary' : 'outline'}>{e.status}</Badge></TableCell><TableCell><Button size="icon" variant="ghost" aria-label={`Open cadence for ${c?.company || c?.email}`} title="Open contact cadence" onClick={() => setSelected(e.id)}><ArrowRight /></Button></TableCell></TableRow>;
+      return <TableRow key={e.id}><TableCell className="max-w-64"><p className="font-semibold break-words">{c?.company || c?.email}</p><p className="text-xs text-muted-foreground break-words">{[c?.first_name, c?.last_name].filter(Boolean).join(' ')} · {c?.email}</p></TableCell><TableCell><span className="flex items-center gap-2 text-sm"><Icon className="h-4 w-4 text-primary shrink-0" />{next ? `${next.touch_number}/12 · ${next.channel === 'call' ? 'Quo call' : next.channel}` : 'Finished'}</span></TableCell><TableCell className="text-xs whitespace-nowrap">{next ? ctDate(next.due_at) : '—'}</TableCell><TableCell className="text-xs">{team.find(m => m.user_id === e.assigned_user_id)?.name || e.assigned_email}</TableCell><TableCell className="text-xs">{steps.filter(t => ['completed', 'skipped'].includes(t.status)).length}/12</TableCell><TableCell><Badge variant={e.status === 'active' ? 'secondary' : 'outline'}>{c?.status === 'disqualified' ? 'Disqualified' : e.status.replace(/_/g, ' ')}</Badge></TableCell><TableCell><div className="flex items-center justify-end gap-1">{canDisqualify(e.status) && <Button size="icon" variant="ghost" className="text-destructive" aria-label={`Disqualify ${c?.company || c?.email}`} title="Disqualify from this sequence" onClick={() => setDisqualifyTarget({ e, c })}><UserX /></Button>}<Button size="icon" variant="ghost" aria-label={`Open cadence for ${c?.company || c?.email}`} title="Open contact cadence" onClick={() => setSelected(e.id)}><ArrowRight /></Button></div></TableCell></TableRow>;
     })}</TableBody></Table></div>}
     </TabsContent>
     <TabsContent value="queue" forceMount aria-labelledby={undefined} aria-label="Task queue" className="mt-0 data-[state=inactive]:hidden">
@@ -279,6 +297,9 @@ export function CadenceWorkspace({ campaignId, contacts, importFile, onImportFil
       <p>Nothing is sent. Every email still needs Approve & send, and drafts you have edited are kept.</p>
       <p>{bulkEligible} of {visible.length} contacts in this view can be researched. Up to {BULK_RESEARCH_LIMIT} run per click; the rest stay for the next run. Contacts already researched, without a public HTTPS website, or not active or paused are skipped.</p>
     </div></AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel>Cancel</AlertDialogCancel><AlertDialogAction disabled={!bulkEligible} onClick={() => { setBulkConfirm(false); void researchList(); }}><Sparkles className="h-4 w-4" />Research {Math.min(bulkEligible, BULK_RESEARCH_LIMIT)} {Math.min(bulkEligible, BULK_RESEARCH_LIMIT) === 1 ? 'contact' : 'contacts'}</AlertDialogAction></AlertDialogFooter></AlertDialogContent></AlertDialog>
+    <AlertDialog open={!!disqualifyTarget} onOpenChange={open => { if (!open && !disqualifyBusy) setDisqualifyTarget(null); }}>
+      <AlertDialogContent className="z-[70]" overlayClassName="z-[70]"><AlertDialogHeader><AlertDialogTitle>Disqualify {disqualifyTarget?.c?.company || disqualifyTarget?.c?.email || 'this contact'}?</AlertDialogTitle><AlertDialogDescription>This cancels every remaining step in this sequence and keeps the contact’s history. It does not add their email address to the suppression list.</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel disabled={disqualifyBusy}>Cancel</AlertDialogCancel><AlertDialogAction className="bg-destructive text-destructive-foreground hover:bg-destructive/90" disabled={disqualifyBusy} onClick={event => { event.preventDefault(); void disqualify(); }}>{disqualifyBusy ? 'Disqualifying…' : 'Disqualify contact'}</AlertDialogAction></AlertDialogFooter></AlertDialogContent>
+    </AlertDialog>
     <Dialog open={addOpen} onOpenChange={setAddOpen}><DialogContent className="max-h-[90dvh] overflow-y-auto"><DialogHeader><DialogTitle>Enrol contact</DialogTitle><DialogDescription>12 touches · 24 working days</DialogDescription></DialogHeader>
       <Label>Contact</Label><Select value={existing} onValueChange={setExisting}><SelectTrigger aria-label="Contact to enrol"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="new">New contact</SelectItem>{available.map(c => <SelectItem key={c.id} value={c.id}>{c.company || c.email} · {c.email}</SelectItem>)}</SelectContent></Select>
       {hiddenBySuppression > 0 && <p className="text-xs text-muted-foreground">{hiddenBySuppression} hidden · on suppression list</p>}
@@ -296,11 +317,11 @@ export function CadenceWorkspace({ campaignId, contacts, importFile, onImportFil
       {progress && <p role="status" className="text-sm text-muted-foreground">{progress}</p>}
       <div className="flex flex-wrap justify-end gap-2"><Button variant="outline" disabled={busy} onClick={() => setCsv(null)}>Done</Button><Button loading={busy} disabled={busy || !preview?.accepted.length || !assignee || !startOn || (!!preview?.warnings.length && !defaultReviewed)} onClick={importContacts}><Upload className="h-4 w-4" />Import and enrol {preview?.accepted.length || 0}</Button></div>
     </DialogContent></Dialog>
-    <Sheet open={!!selected} onOpenChange={v => { if (!v) setSelected(null); }}><SheetContent className="z-[60] w-full sm:max-w-2xl overflow-y-auto pb-32"><SheetHeader><SheetTitle className="pr-8 break-words">{current?.c?.company || current?.c?.email || 'Contact cadence'}</SheetTitle><SheetDescription className="break-words">{current?.c?.email} · {current?.e.status}</SheetDescription></SheetHeader>{current && <ContactCadence key={current.e.id} enrollment={current.e} contact={current.c} touches={current.steps} team={team} userId={user?.id} refresh={refresh} />}</SheetContent></Sheet>
+    <Sheet open={!!selected} onOpenChange={v => { if (!v) setSelected(null); }}><SheetContent className="z-[60] w-full sm:max-w-2xl overflow-y-auto pb-32"><SheetHeader><SheetTitle className="pr-8 break-words">{current?.c?.company || current?.c?.email || 'Contact cadence'}</SheetTitle><SheetDescription className="break-words">{current?.c?.email} · {current?.c?.status === 'disqualified' ? 'Disqualified' : current?.e.status.replace(/_/g, ' ')}</SheetDescription></SheetHeader>{current && <ContactCadence key={current.e.id} enrollment={current.e} contact={current.c} touches={current.steps} team={team} userId={user?.id} refresh={refresh} onDisqualify={() => setDisqualifyTarget({ e: current.e, c: current.c })} />}</SheetContent></Sheet>
   </section>;
 }
 
-function ContactCadence({ enrollment, contact, touches, team, userId, refresh }: { enrollment: Enrollment; contact?: Contact; touches: Touch[]; team: Team[]; userId?: string; refresh: () => Promise<void> }) {
+function ContactCadence({ enrollment, contact, touches, team, userId, refresh, onDisqualify }: { enrollment: Enrollment; contact?: Contact; touches: Touch[]; team: Team[]; userId?: string; refresh: () => Promise<void>; onDisqualify: () => void }) {
   const uid = useId();
   const queryClient = useQueryClient();
   const [optOutOpen, setOptOutOpen] = useState(false);
@@ -425,7 +446,7 @@ function ContactCadence({ enrollment, contact, touches, team, userId, refresh }:
     finally { setSyncLoading(false); }
   }
   return <div className="mt-5 space-y-5">
-    <div className="flex flex-wrap items-center gap-2"><TeamSelect team={team} value={enrollment.assigned_user_id} onChange={v => task(async () => { const { error } = await supabase.from('outreach_enrollments').update({ assigned_user_id: v }).eq('id', enrollment.id); if (error) throw error; }, 'Assignment updated')} /><Button variant="outline" disabled={busy || !['active', 'paused'].includes(enrollment.status)} onClick={() => task(async () => { const { error } = await supabase.from('outreach_enrollments').update({ status: enrollment.status === 'active' ? 'paused' : 'active' }).eq('id', enrollment.id); if (error) throw error; }, 'Cadence updated')}>{enrollment.status === 'paused' ? <Play className="h-4 w-4" /> : <Pause className="h-4 w-4" />}{enrollment.status === 'paused' ? 'Resume' : 'Pause'}</Button><Button variant="outline" disabled={busy} onClick={() => task(async () => { const data = await execute({ action: 'check_replies', enrollment_id: enrollment.id }); if (data.replied) toast.info(data.message); }, 'Reply check complete')}><RefreshCw className="h-4 w-4" />Check replies</Button><Button variant="outline" disabled={busy || !canSync} title={canSync ? 'Match emails you already sent this contact from Gmail to the sequence' : 'Only the assignee can sync an active cadence with emails still pending'} onClick={() => void openSync()}><Inbox className="h-4 w-4" />Sync with Gmail</Button>{contact?.status === 'opted_out' ? <Badge variant="outline" className="gap-1"><Ban className="h-3 w-3" />Opted out</Badge> : <Button variant="outline" className="text-destructive" disabled={busy || !contact} onClick={() => setOptOutOpen(true)}><Ban className="h-4 w-4" />Opt out</Button>}</div>
+    <div className="flex flex-wrap items-center gap-2"><TeamSelect team={team} value={enrollment.assigned_user_id} onChange={v => task(async () => { const { error } = await supabase.from('outreach_enrollments').update({ assigned_user_id: v }).eq('id', enrollment.id); if (error) throw error; }, 'Assignment updated')} /><Button variant="outline" disabled={busy || !['active', 'paused'].includes(enrollment.status)} onClick={() => task(async () => { const { error } = await supabase.from('outreach_enrollments').update({ status: enrollment.status === 'active' ? 'paused' : 'active' }).eq('id', enrollment.id); if (error) throw error; }, 'Cadence updated')}>{enrollment.status === 'paused' ? <Play className="h-4 w-4" /> : <Pause className="h-4 w-4" />}{enrollment.status === 'paused' ? 'Resume' : 'Pause'}</Button><Button variant="outline" className="text-destructive" disabled={busy || !canDisqualify(enrollment.status)} onClick={onDisqualify}><UserX className="h-4 w-4" />Disqualify</Button><Button variant="outline" disabled={busy} onClick={() => task(async () => { const data = await execute({ action: 'check_replies', enrollment_id: enrollment.id }); if (data.replied) toast.info(data.message); }, 'Reply check complete')}><RefreshCw className="h-4 w-4" />Check replies</Button><Button variant="outline" disabled={busy || !canSync} title={canSync ? 'Match emails you already sent this contact from Gmail to the sequence' : 'Only the assignee can sync an active cadence with emails still pending'} onClick={() => void openSync()}><Inbox className="h-4 w-4" />Sync with Gmail</Button>{contact?.status === 'opted_out' ? <Badge variant="outline" className="gap-1"><Ban className="h-3 w-3" />Opted out</Badge> : <Button variant="outline" className="text-destructive" disabled={busy || !contact} onClick={() => setOptOutOpen(true)}><Ban className="h-4 w-4" />Opt out</Button>}</div>
     <AlertDialog open={optOutOpen} onOpenChange={setOptOutOpen}><AlertDialogContent className="z-[70]" overlayClassName="z-[70]"><AlertDialogHeader><AlertDialogTitle>Opt out {contact?.email}?</AlertDialogTitle><AlertDialogDescription>This stops the sequence for this contact and adds the address to the suppression list, so no future outreach is sent to it from any sequence. An admin can remove it from the suppression list later.</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel>Cancel</AlertDialogCancel><AlertDialogAction className="bg-destructive text-destructive-foreground hover:bg-destructive/90" onClick={() => { setOptOutOpen(false); void task(async () => {
       // DB triggers add the suppression and stop active/paused enrolments when status becomes opted_out.
       const { data, error } = await supabase.from('outreach_contacts').update({ status: 'opted_out' }).eq('id', enrollment.contact_id).select('id');

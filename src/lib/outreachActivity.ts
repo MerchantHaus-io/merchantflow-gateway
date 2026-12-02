@@ -10,7 +10,7 @@ export type ActivityEvent = { at: string; kind: ActivityKind; title: string; det
 
 export type TimelineEnrollment = Pick<Tables<'outreach_enrollments'>, 'created_at' | 'updated_at' | 'status' | 'assigned_email' | 'start_on' | 'researched_at' | 'research_status' | 'research_error'>;
 export type TimelineTouch = Pick<Tables<'outreach_touches'>, 'id' | 'touch_number' | 'channel' | 'title' | 'status' | 'completed_at' | 'completed_by' | 'updated_at' | 'outcome' | 'notes' | 'reply_word_for_word' | 'provider_message_id' | 'provider_thread_id' | 'subject'>;
-export type TimelineContact = Pick<Tables<'outreach_contacts'>, 'replied_at' | 'reply_snippet' | 'bounced_at' | 'bounce_reason'>;
+export type TimelineContact = Pick<Tables<'outreach_contacts'>, 'replied_at' | 'reply_snippet' | 'bounced_at' | 'bounce_reason'> & { status?: string };
 
 const TOTAL_TOUCHES = 12;
 
@@ -115,7 +115,10 @@ export function buildTimeline(enrollment: TimelineEnrollment, touches: TimelineT
   if (enrollment.status !== 'active') {
     const titles: Record<string, string> = { paused: 'Cadence paused', replied: 'Cadence stopped — contact replied', completed: 'Cadence completed' };
     // updated_at is the last change to the enrollment row, the closest stored time for its current status.
-    push({ at: enrollment.updated_at, kind: 'stopped', title: titles[enrollment.status] || `Cadence ${enrollment.status}`, detail: '' }, 100);
+    const title = enrollment.status === 'cancelled' && contact?.status === 'disqualified'
+      ? 'Contact disqualified — cadence stopped'
+      : titles[enrollment.status] || `Cadence ${enrollment.status}`;
+    push({ at: enrollment.updated_at, kind: 'stopped', title, detail: '' }, 100);
   }
 
   return events

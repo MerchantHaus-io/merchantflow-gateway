@@ -124,4 +124,11 @@ describe('buildTimeline', () => {
     const events = buildTimeline(enrollment(), [touch({ notes: 'prep only', outcome: null })], null);
     expect(events.map(e => e.kind)).toEqual(['enrolled']);
   });
+
+  it('labels a manually disqualified contact without calling every cancellation a disqualification', () => {
+    const stopped = enrollment({ status: 'cancelled' });
+    const contact = { status: 'disqualified', replied_at: null, reply_snippet: null, bounced_at: null, bounce_reason: null };
+    expect(buildTimeline(stopped, [], contact)[0].title).toBe('Contact disqualified — cadence stopped');
+    expect(buildTimeline(stopped, [], { ...contact, status: 'bounced' })[0].title).toBe('Cadence cancelled');
+  });
 });
