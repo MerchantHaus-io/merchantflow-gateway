@@ -721,6 +721,9 @@ export default function WebSubmissions() {
     if (app.service_type === "gateway_only" || app.business_type === "Gateway Only") {
       return <Badge className="bg-teal-500/20 text-teal-400 border-teal-500/40">Gateway</Badge>;
     }
+    if (app.service_type === "processing_only") {
+      return <Badge className="bg-primary/20 text-primary border-primary/40">Processing Only</Badge>;
+    }
     return <Badge className="bg-primary/20 text-primary border-primary/40">Processing</Badge>;
   };
 

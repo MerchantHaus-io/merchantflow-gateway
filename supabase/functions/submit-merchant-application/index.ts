@@ -397,6 +397,10 @@ const ProcessingSchema = z.object({
   files: z.array(FileSchema).max(20).optional(),
 });
 
+const ProcessingOnlySchema = ProcessingSchema.extend({
+  service_type: z.literal("processing_only"),
+});
+
 const GatewaySchema = z.object({
   service_type: z.literal("gateway_only"),
   dba_name: reqText(200),
@@ -428,6 +432,7 @@ const DocSubmissionSchema = z.object({
 
 const InputSchema = z.discriminatedUnion("service_type", [
   ProcessingSchema,
+  ProcessingOnlySchema,
   GatewaySchema,
   DocSubmissionSchema,
 ]);
@@ -651,7 +656,7 @@ Deno.serve(async (req) => {
       email: parsed.dba_contact_email,
       phone: parsed.dba_contact_phone,
       company_name: parsed.dba_name,
-      service_type: "processing",
+      service_type: parsed.service_type,
       status: "pending",
       dba_name: parsed.dba_name,
       nature_of_business: parsed.nature_of_business,

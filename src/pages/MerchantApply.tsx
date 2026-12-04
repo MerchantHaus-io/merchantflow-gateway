@@ -19,6 +19,7 @@ import {
   Plus,
   Trash2,
 } from "lucide-react";
+import { processingSubmissionType } from "@/lib/merchantApplicationService";
 import merchanthausLogo from "@/assets/merchanthaus-logo.png";
 import cardVisa from "@/assets/card-visa.png";
 import cardMastercard from "@/assets/card-mastercard.png";
@@ -29,7 +30,7 @@ import cardDiscover from "@/assets/card-discover.png";
 // Types using canonical keys
 // ─────────────────────────────────────────────────────────────────────────────
 
-type ServiceType = "gateway_only" | "gateway_and_processing" | "document_submission" | null;
+type ServiceType = "gateway_only" | "processing_only" | "gateway_and_processing" | "document_submission" | null;
 type PricingPlan = "flat_rate" | "interchange_plus" | "";
 
 interface PrincipalForm {
@@ -546,7 +547,7 @@ export default function MerchantApply() {
         };
       } else {
         payload = {
-          service_type: "processing",
+          service_type: processingSubmissionType(serviceType),
           dba_name: form.dba_name,
           product_description: form.product_description,
           nature_of_business: form.nature_of_business,
@@ -683,17 +684,23 @@ export default function MerchantApply() {
           </div>
         </header>
         <div className="p-4 md:p-8">
-          <div className="mh-enter max-w-2xl mx-auto space-y-6 md:space-y-8">
+          <div className="mh-enter max-w-5xl mx-auto space-y-6 md:space-y-8">
             <div className="text-center space-y-2">
               <h1 className="text-xl md:text-3xl font-bold text-foreground">What do you need?</h1>
               <p className="text-sm md:text-base text-muted-foreground">Select the service that best fits your business requirements.</p>
             </div>
-            <div className="mh-stagger grid gap-4 md:grid-cols-3">
+            <div className="mh-stagger grid gap-4 md:grid-cols-2 xl:grid-cols-4">
               <button onClick={() => { setServiceType("gateway_only"); setStepIndex(0); }} className="group text-left bg-card rounded-2xl border-2 border-border mh-tile p-5 md:p-6 transition-all shadow-sm hover:shadow-md space-y-3">
                 <div className="w-12 h-12 rounded-xl bg-muted flex items-center justify-center"><Zap className="w-6 h-6 text-info" /></div>
                 <h2 className="text-lg font-semibold text-foreground">Gateway Only</h2>
                 <p className="text-sm text-muted-foreground leading-relaxed">I already have a processor and need NMI gateway access.</p>
                 <div className="text-xs text-primary font-medium">Quick setup — fewer fields required →</div>
+              </button>
+              <button onClick={() => { setServiceType("processing_only"); setStepIndex(0); }} className="group text-left bg-card rounded-2xl border-2 border-border mh-tile p-5 md:p-6 transition-all shadow-sm hover:shadow-md space-y-3">
+                <div className="w-12 h-12 rounded-xl bg-primary/10 flex items-center justify-center"><Landmark className="w-6 h-6 text-primary" /></div>
+                <h2 className="text-lg font-semibold text-foreground">Processing Only</h2>
+                <p className="text-sm text-muted-foreground leading-relaxed">I need a payment processor, without NMI gateway access.</p>
+                <div className="text-xs text-primary font-medium">Full processing application →</div>
               </button>
               <button onClick={() => { setServiceType("gateway_and_processing"); setStepIndex(0); }} className="group text-left bg-card rounded-2xl border-2 border-border mh-tile p-5 md:p-6 transition-all shadow-sm hover:shadow-md space-y-3">
                 <div className="w-12 h-12 rounded-xl bg-primary/10 flex items-center justify-center"><CreditCard className="w-6 h-6 text-primary" /></div>
