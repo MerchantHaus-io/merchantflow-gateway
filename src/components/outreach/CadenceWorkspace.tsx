@@ -310,6 +310,14 @@ export function CadenceWorkspace({ campaignId, contacts, importFile, onImportFil
         ['Meetings', touches.filter(t => t.outcome === 'meeting_booked').length],
       ].map(([label, count]) => <div key={label}><p className="text-2xl font-semibold text-foreground">{count}</p><p className="text-xs text-muted-foreground">{label}</p></div>)}
     </div>
+    <div className="flex flex-wrap items-center gap-2">
+      <Button variant="outline" onClick={() => { setImportReport([]); upload.current?.click(); }}><Upload className="h-4 w-4" />Upload CSV</Button>
+      <input ref={upload} type="file" accept=".csv,text/csv" className="hidden" aria-label="Upload cadence CSV" onChange={async e => {
+        const file = e.target.files?.[0]; if (!file) return;
+        try { if (file.size > 2 * 1024 * 1024) throw new Error('CSV must be smaller than 2 MB'); const parsed = readCsv(await file.text()); setCsv(parsed); setMapping(guessMapping(parsed.headers)); setDefaultReviewed(false); setImportedEmails([]); } catch (e) { toast.error(e instanceof Error ? e.message : 'CSV could not be read'); }
+        if (upload.current) upload.current.value = '';
+      }} />
+    </div>
     <Tabs value={view} onValueChange={v => setView(v as View)} className="space-y-5">
     <TabsList className="grid w-full grid-cols-3 sm:inline-flex sm:w-auto" aria-label="Cadence view">
       <TabsTrigger value="contacts" className="text-xs sm:text-sm">Contacts</TabsTrigger>
@@ -330,14 +338,8 @@ export function CadenceWorkspace({ campaignId, contacts, importFile, onImportFil
       <div className="relative min-w-40 flex-1"><Search className="absolute left-3 top-3 h-4 w-4 text-muted-foreground" /><Input aria-label="Search cadence" className="pl-9" placeholder="Company, contact or teammate" value={search} onChange={e => setSearch(e.target.value)} /></div>
       <Button variant="outline" size="icon" title="Refresh cadence" aria-label="Refresh cadence" onClick={refresh}><RefreshCw /></Button>
       <Button variant="outline" disabled={dataQuery.isLoading || !enrollments.length} onClick={exportReport} title="Download a progress report for everyone in this sequence"><Download className="h-4 w-4" />Export report</Button>
-      <Button variant="outline" onClick={() => { setImportReport([]); upload.current?.click(); }}><Upload className="h-4 w-4" />CSV</Button>
       <Button variant="outline" disabled={bulkRunning || dataQuery.isLoading || !visible.length} onClick={() => setBulkConfirm(true)} title={`AI research for up to ${BULK_RESEARCH_LIMIT} contacts in this view`}><Sparkles className="h-4 w-4" />Research & draft list</Button>
       <Button onClick={() => setAddOpen(true)} disabled={!team.length}><UserPlus className="h-4 w-4" />Enrol contact</Button>
-      <input ref={upload} type="file" accept=".csv,text/csv" className="hidden" aria-label="Upload cadence CSV" onChange={async e => {
-        const file = e.target.files?.[0]; if (!file) return;
-        try { if (file.size > 2 * 1024 * 1024) throw new Error('CSV must be smaller than 2 MB'); const parsed = readCsv(await file.text()); setCsv(parsed); setMapping(guessMapping(parsed.headers)); setDefaultReviewed(false); setImportedEmails([]); } catch (e) { toast.error(e instanceof Error ? e.message : 'CSV could not be read'); }
-        if (upload.current) upload.current.value = '';
-      }} />
     </div>
     <div className="flex flex-wrap items-center gap-3 border-y border-border py-3">
       <label className="flex items-center gap-2 text-sm font-medium"><Checkbox aria-label="Select all filtered contacts" checked={selectionState} disabled={dataQuery.isLoading || !visible.length || deleteBusy} onCheckedChange={v => toggleAll(v === true)} />Select all ({visible.length})</label>

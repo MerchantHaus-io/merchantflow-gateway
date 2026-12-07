@@ -8,6 +8,7 @@ export default tseslint.config(
   {
     ignores: [
       "dist",
+      ".oj-cache",
       // Bundled output from the @lovable.dev/mcp-js Vite plugin. Its banner
       // says "do not edit" and the plugin rewrites it on every build, so any
       // lint fix applied here would be silently reverted.

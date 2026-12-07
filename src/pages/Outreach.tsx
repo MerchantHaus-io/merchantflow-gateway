@@ -7,6 +7,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
@@ -14,7 +15,7 @@ import {
 } from "@/components/ui/alert-dialog";
 import { PageHeader } from "@/components/PageHeader";
 import { EmptyState } from "@/components/EmptyState";
-import { Plus, Trash2, Layers, ChevronRight, Zap, Ban } from "lucide-react";
+import { Plus, Trash2, Layers, ChevronRight, Zap, Ban, Upload } from "lucide-react";
 import { format } from "date-fns";
 import { Link, useNavigate } from "react-router-dom";
 import { toast } from "sonner";
@@ -56,6 +57,8 @@ export default function Outreach() {
   const [open, setOpen] = useState(false);
   const [name, setName] = useState("");
   const [pendingDelete, setPendingDelete] = useState<Sequence | null>(null);
+  const [uploadOpen, setUploadOpen] = useState(false);
+  const [uploadSequence, setUploadSequence] = useState("");
 
   const { data: campaigns = [], isLoading } = useQuery({
     queryKey: ["outreach-campaigns"],
@@ -125,11 +128,38 @@ export default function Outreach() {
           color="warning"
           actions={
             <>
+              <Button size="sm" variant="outline" className="gap-1.5" disabled={isLoading || !campaigns.length} onClick={() => { setUploadSequence(campaigns.length === 1 ? campaigns[0].id : ""); setUploadOpen(true); }}><Upload className="h-4 w-4" />Upload CSV</Button>
               <Button asChild size="sm" variant="outline" className="gap-1.5"><Link to="/outreach/suppressions"><Ban className="h-4 w-4" />Suppression list</Link></Button>
               <Button size="sm" className="gap-1.5" onClick={() => setOpen(true)}><Plus className="h-4 w-4" />New sequence</Button>
             </>
           }
         />
+
+        <Dialog open={uploadOpen} onOpenChange={setUploadOpen}>
+          <DialogContent className="sm:max-w-md">
+            <DialogHeader>
+              <DialogTitle>Upload contacts to a sequence</DialogTitle>
+              <DialogDescription>Choose a sequence and CSV file. Review the column mapping before enrolling anyone.</DialogDescription>
+            </DialogHeader>
+            <div className="space-y-4">
+              <div className="space-y-2">
+                <Label htmlFor="upload-sequence">Sequence</Label>
+                <Select value={uploadSequence} onValueChange={setUploadSequence}><SelectTrigger id="upload-sequence"><SelectValue placeholder="Choose a sequence" /></SelectTrigger><SelectContent>{campaigns.map(c => <SelectItem key={c.id} value={c.id}>{c.name}</SelectItem>)}</SelectContent></Select>
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="sequence-csv">CSV file</Label>
+                <Input id="sequence-csv" type="file" accept=".csv,text/csv" disabled={!uploadSequence} onChange={e => {
+                  const file = e.target.files?.[0];
+                  if (!file || !uploadSequence) return;
+                  if (file.size > 2 * 1024 * 1024) { toast.error("CSV must be smaller than 2 MB"); e.target.value = ""; return; }
+                  setUploadOpen(false);
+                  navigate(`/outreach/${uploadSequence}`, { state: { importFile: file } });
+                }} />
+                <p className="text-xs text-muted-foreground">CSV files up to 2 MB. Nothing is sent during import.</p>
+              </div>
+            </div>
+          </DialogContent>
+        </Dialog>
 
         <Dialog open={open} onOpenChange={o => { setOpen(o); if (!o) setName(""); }}>
           <DialogContent className="sm:max-w-md">

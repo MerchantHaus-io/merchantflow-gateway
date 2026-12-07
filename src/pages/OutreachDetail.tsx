@@ -1,4 +1,5 @@
-import { useParams, useNavigate } from "react-router-dom";
+import { useCallback } from "react";
+import { useParams, useNavigate, useLocation } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { AppLayout } from "@/components/AppLayout";
@@ -10,6 +11,11 @@ import { format } from "date-fns";
 export default function OutreachDetail() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
+  const location = useLocation();
+  const importFile = location.state?.importFile instanceof File ? location.state.importFile as File : undefined;
+  const clearImportFile = useCallback(() => {
+    navigate(`${location.pathname}${location.search}${location.hash}`, { replace: true, state: null });
+  }, [navigate, location.pathname, location.search, location.hash]);
   const goBack = () => (window.history.length > 1 ? navigate(-1) : navigate("/outreach"));
 
   const { data: campaign, isError } = useQuery({
@@ -68,7 +74,7 @@ export default function OutreachDetail() {
 
         <div className="flex-1 overflow-y-auto">
           <div className="px-4 sm:px-6 pt-5 pb-6">
-            <CadenceWorkspace campaignId={campaign.id} contacts={contacts} />
+            <CadenceWorkspace campaignId={campaign.id} contacts={contacts} importFile={importFile} onImportFileRead={clearImportFile} />
           </div>
         </div>
       </div>
