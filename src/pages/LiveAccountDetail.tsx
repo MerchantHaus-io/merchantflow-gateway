@@ -720,6 +720,7 @@ const LiveAccountDetail = () => {
         accountId={accountId!}
         accountName={account.name || "Unknown"}
         nmiMerchantId={account.nmi_merchant_id ?? null}
+        gatewayOnly={pipelines.length > 0 && pipelines.every((p) => p === "gateway_only")}
         onClosed={() => navigate("/live-billing")}
       />
     )}
