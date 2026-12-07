@@ -44,7 +44,7 @@ const LiveBilling = () => {
   const [filterAssignee, setFilterAssignee] = useState<string>("all");
   const [filterPipeline, setFilterPipeline] = useState<string>("all");
   const [linkTarget, setLinkTarget] = useState<{ accountId: string; accountName: string } | null>(null);
-  const [closeTarget, setCloseTarget] = useState<{ accountId: string; accountName: string; nmiMerchantId?: string | null } | null>(null);
+  const [closeTarget, setCloseTarget] = useState<{ accountId: string; accountName: string; nmiMerchantId?: string | null; gatewayOnly?: boolean } | null>(null);
   const [invoiceTarget, setInvoiceTarget] = useState<{ accountId: string; accountName: string } | null>(null);
   const isMobile = useIsMobile();
   const navigate = useNavigate();
@@ -369,6 +369,7 @@ const LiveBilling = () => {
                             accountId: g.account_id,
                             accountName: g.account?.name || "Unknown",
                             nmiMerchantId: g.account?.nmi_merchant_id ?? null,
+                            gatewayOnly: g.pipelines.every((p) => p === "gateway_only"),
                           });
                         }}
                       >
@@ -503,6 +504,7 @@ const LiveBilling = () => {
                                   accountId: g.account_id,
                                   accountName: g.account?.name || "Unknown",
                                   nmiMerchantId: g.account?.nmi_merchant_id ?? null,
+                            gatewayOnly: g.pipelines.every((p) => p === "gateway_only"),
                                 })}
                               >
                                 <XCircle className="h-4 w-4" />
@@ -535,6 +537,7 @@ const LiveBilling = () => {
           accountId={closeTarget.accountId}
           accountName={closeTarget.accountName}
           nmiMerchantId={closeTarget.nmiMerchantId}
+          gatewayOnly={closeTarget.gatewayOnly}
         />
       )}
       {invoiceTarget && (
