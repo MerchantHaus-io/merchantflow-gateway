@@ -35,7 +35,7 @@ import { UI_LABELS, touchBlocker, touchSteps } from '@/lib/outreachTouchSteps';
 import { NOTES_MAX, outcomeNotesPrefixLength, isLeadIntakeFlagged, windowBlocksSend, capeDate, capeDates, defaultOutcomeId, findOutcomeOption, formatSendWindow, inSendWindow, isWeekday, nextSendWindow, outcomeIssue, outcomeNotes, outcomeOptions, replyReadsAsOptOut, threadParentIssue } from '@/lib/outreachTouchGuards';
 import { buildProgressTables, buildProgressWorkbook } from '@/lib/outreachProgressReport';
 import { SEQUENCE_LABELS, applySequenceLabel, labelApplies, type SequenceLabel } from '@/lib/outreachBulkLabel';
-import { selectedInView, selectView, deleteSequenceSelections } from '@/lib/outreachSelection';
+import { selectedInView, selectView, deleteSequenceSelections, type SequenceDeleteClient } from '@/lib/outreachSelection';
 import { canDisqualify, disqualifyFromSequence, type DisqualifyClient } from '@/lib/outreachDisqualify';
 
 type Contact = Tables<'outreach_contacts'>;
@@ -274,7 +274,7 @@ export function CadenceWorkspace({ campaignId, contacts, importFile, onImportFil
     if (!deleteIds.length || deleteBusy) return;
     setDeleteBusy(true);
     try {
-      const removed = await deleteSequenceSelections(supabase, campaignId, deleteIds);
+      const removed = await deleteSequenceSelections(supabase as unknown as SequenceDeleteClient, campaignId, deleteIds);
       setChecked(prev => new Set([...prev].filter(id => !removed.includes(id))));
       if (selected && removed.includes(selected)) setSelected(null);
       setDeleteIds([]);
