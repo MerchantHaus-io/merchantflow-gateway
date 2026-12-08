@@ -21,6 +21,7 @@
 import { serve } from "https://deno.land/std@0.190.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { checkRateLimit, tooManyRequests } from "../_shared/rate-limit.ts";
+import { toPublicQuote } from "../_shared/public-quote.ts";
 
 const RESEND_API_KEY = Deno.env.get("RESEND_API_KEY");
 
@@ -91,6 +92,8 @@ function json(body: unknown, status = 200) {
 
 // ─── Load handler — return quote for public display ──────────────────────
 // Returns a safe subset (no internal margin/cost fields) for the acceptance UI.
+// The column list alone is not enough: lines_snapshot / extras_snapshot carry
+// per-line partner cost, so both go through toPublicQuote() before leaving.
 async function handleLoad(
   token: string,
   supabase: ReturnType<typeof createClient>,
@@ -121,12 +124,12 @@ async function handleLoad(
     return json({ error: "This quote link has expired", expired: true }, 410);
   }
   if (quote.status === "accepted") {
-    return json({ quote, already_accepted: true }, 200);
+    return json({ quote: toPublicQuote(quote), already_accepted: true }, 200);
   }
   if (quote.status === "rejected" || quote.status === "expired") {
     return json({ error: `Quote is ${quote.status}` }, 409);
   }
-  return json({ quote, already_accepted: false }, 200);
+  return json({ quote: toPublicQuote(quote), already_accepted: false }, 200);
 }
 
 // ─── Accept handler — record acceptance ──────────────────────────────────
