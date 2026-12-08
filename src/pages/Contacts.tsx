@@ -684,24 +684,16 @@ const Contacts = () => {
   useEffect(() => { if (editingContact) resetInitialData(); }, [editingContact, resetInitialData]);
 
   // ─── Create contact — identical to original ──────────────────────────────────
+  const [creatingContact, setCreatingContact] = useState(false);
   const handleCreateContact = async () => {
+    if (creatingContact) return; // a second click used to insert a second row
+    // Every check runs before anything is written. The account used to be
+    // inserted first, so a contact refused afterwards left an orphan account.
+    if (isNewAccount && !newAccountName.trim()) { toast.error('Please enter a company name'); return; }
+    if (!isNewAccount && !formData.account_id) { toast.error('Please select an account'); return; }
+    if (!formData.first_name.trim() && !formData.last_name.trim()) { toast.error('Please enter a name'); return; }
+    setCreatingContact(true);
     try {
-      let accountId = formData.account_id;
-      if (isNewAccount) {
-        if (!newAccountName.trim()) { toast.error('Please enter a company name'); return; }
-        const { data: newAccount, error: accountError } = await supabase
-          .from('accounts')
-          .insert({ name: newAccountName.trim() })
-          .select('id')
-          .single();
-        if (accountError || !newAccount) { toast.error('Failed to create account'); return; }
-        accountId = newAccount.id;
-        fetchAccounts();
-      } else if (!accountId) {
-        toast.error('Please select an account');
-        return;
-      }
-      if (!formData.first_name.trim() && !formData.last_name.trim()) { toast.error('Please enter a name'); return; }
       // Same email twice is the same person: offer the existing record instead
       // of creating the duplicate the support linker later trips over.
       const existing = await findContactByEmail(formData.email);
@@ -711,6 +703,17 @@ const Contacts = () => {
           action: { label: 'Open', onClick: () => openContactById(existing.id) },
         });
         return;
+      }
+      let accountId = formData.account_id;
+      if (isNewAccount) {
+        const { data: newAccount, error: accountError } = await supabase
+          .from('accounts')
+          .insert({ name: newAccountName.replace(/\s+/g, ' ').trim() })
+          .select('id')
+          .single();
+        if (accountError || !newAccount) { toast.error('Failed to create account'); return; }
+        accountId = newAccount.id;
+        fetchAccounts();
       }
       const { error } = await supabase.from('contacts').insert({
         account_id: accountId,
@@ -727,6 +730,8 @@ const Contacts = () => {
     } catch (err) {
       console.error(err);
       toast.error('An unexpected error occurred');
+    } finally {
+      setCreatingContact(false);
     }
   };
 
@@ -1764,7 +1769,9 @@ const Contacts = () => {
             </div>
             <div className="flex justify-end gap-2 pt-2">
               <Button variant="outline" onClick={() => setIsNewDialogOpen(false)}>Cancel</Button>
-              <Button onClick={handleCreateContact}>Create Contact</Button>
+              <Button onClick={handleCreateContact} disabled={creatingContact}>
+                {creatingContact ? 'Creating…' : 'Create Contact'}
+              </Button>
             </div>
           </div>
         </DialogContent>
