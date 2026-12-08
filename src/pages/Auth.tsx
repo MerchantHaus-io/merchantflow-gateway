@@ -1,3 +1,4 @@
+import loginScene from "@/assets/ops_terminal_login_scene.jpeg.asset.json";
 import { useState, useEffect } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { useAuth } from '@/contexts/AuthContext';
@@ -120,7 +121,7 @@ const Auth = () => {
 
   return (
     <main
-      className="auth-page min-h-screen flex flex-col items-center justify-center px-4 relative overflow-hidden"
+      className="auth-page min-h-screen flex flex-col items-center md:items-start justify-center px-4 md:px-[8vw] relative overflow-hidden"
     >
       <style>{`
         @keyframes auth-sweep {
@@ -137,13 +138,10 @@ const Auth = () => {
         @media (prefers-reduced-motion: reduce) { .auth-flair * { animation: none !important; } }
       `}</style>
 
-      {/* Ambient flair: drifting brand glows over a slowly panning grid */}
-      <div aria-hidden className="auth-flair pointer-events-none absolute inset-0 overflow-hidden">
-        <div className="absolute inset-0 opacity-[0.17]" style={{ backgroundImage: 'linear-gradient(hsl(var(--foreground)) 1px, transparent 1px), linear-gradient(90deg, hsl(var(--foreground)) 1px, transparent 1px)', backgroundSize: '48px 48px', maskImage: 'radial-gradient(ellipse at center, black 35%, transparent 78%)', WebkitMaskImage: 'radial-gradient(ellipse at center, black 35%, transparent 78%)', animation: 'auth-grid-pan 6s linear infinite' }} />
-        <div className="absolute -top-[15%] -left-[10%] h-[58vmax] w-[58vmax] rounded-full blur-3xl opacity-90" style={{ background: 'radial-gradient(circle, hsl(var(--primary) / 0.7), transparent 66%)', animation: 'auth-drift-a 18s ease-in-out infinite' }} />
-        <div className="absolute -bottom-[20%] -right-[10%] h-[54vmax] w-[54vmax] rounded-full blur-3xl opacity-85" style={{ background: 'radial-gradient(circle, hsl(var(--accent) / 0.75), transparent 66%)', animation: 'auth-drift-b 22s ease-in-out infinite' }} />
-        <div className="absolute top-[35%] left-[40%] h-[34vmax] w-[34vmax] rounded-full blur-3xl opacity-80" style={{ background: 'radial-gradient(circle, hsl(var(--primary) / 0.45), transparent 70%)', animation: 'auth-drift-c 14s ease-in-out infinite' }} />
-        <div className="absolute top-[8%] right-[18%] h-[26vmax] w-[26vmax] rounded-full blur-3xl opacity-70" style={{ background: 'radial-gradient(circle, hsl(var(--accent) / 0.4), transparent 70%)', animation: 'auth-drift-c 26s ease-in-out infinite reverse' }} />
+      {/* Scene background — artwork sits right, form overlays the open left side */}
+      <div aria-hidden className="pointer-events-none absolute inset-0">
+        <img src={loginScene.url} alt="" fetchPriority="high" className="h-full w-full object-cover object-[70%_center]" />
+        <div className="absolute inset-0 bg-gradient-to-r from-background/30 to-transparent" />
       </div>
 
       {/* Animated rainbow sweep — matches Daily Spread exactly */}
@@ -159,7 +157,7 @@ const Auth = () => {
         }}
       />
 
-      <div className="relative w-full max-w-sm">
+      <div className="relative w-full max-w-sm rounded-2xl border border-border/40 bg-background/70 p-6 shadow-2xl backdrop-blur-md">
         <div className="text-center mb-8">
           <h1 className="text-[1.75rem] leading-tight font-bold tracking-tight text-foreground">
             The Ops-Terminal
