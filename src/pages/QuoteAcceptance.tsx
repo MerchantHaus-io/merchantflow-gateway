@@ -56,7 +56,6 @@ interface PublicQuote {
     id: string;
     label: string;
     description: string;
-    cost: number;
     resale: number;
     perEvent?: { label: string; resale: number };
     enabled: boolean;
@@ -69,7 +68,6 @@ interface PublicQuote {
       id: string;
       label: string;
       description: string;
-      cost?: number;
       resale: number;
       cadence: "monthly" | "per_transaction";
       enabled?: boolean;
@@ -84,7 +82,8 @@ interface PublicQuote {
       waivedDescription?: string;
     }>;
     activation?: { enabled?: boolean; label: string; description?: string; amount: number } | null;
-    platformCost?: number;
+    // No cost fields: accept-quote strips every `cost` / `platformCost` before
+    // the snapshot leaves the server (supabase/functions/_shared/public-quote.ts).
     platformResale?: number;
   } | null;
 }
@@ -473,7 +472,7 @@ function QuoteAcceptanceInner() {
                   <td className="py-3 text-muted-foreground text-xs">
                     {f.cadence === "per_transaction"
                       ? `${fmt(f.resale)} per transaction · billed on actual volume`
-                      : f.description}
+                      : stripInternalCostRefs(f.description)}
                   </td>
                   <td className="py-3 text-right text-sm">
                     {f.cadence === "monthly" ? `${fmt(f.resale)}/mo` : `${fmt(f.resale)}/txn`}
@@ -483,7 +482,7 @@ function QuoteAcceptanceInner() {
               {oneTimeAncillary.map((a) => (
                 <tr key={a.id} className="border-b border-border">
                   <td className="py-3">{a.label}</td>
-                  <td className="py-3 text-muted-foreground text-xs">{a.description}</td>
+                  <td className="py-3 text-muted-foreground text-xs">{stripInternalCostRefs(a.description)}</td>
                   <td className="py-3 text-right text-sm">{fmt(a.amount)} one-time</td>
                 </tr>
               ))}

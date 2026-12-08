@@ -67,6 +67,7 @@ describe('merchant-facing surfaces are wired to the scrubber', () => {
     'src/lib/quotePdf.ts',        // quote PDF + MSA Exhibit A
     'src/lib/billingDocPdf.ts',   // invoices / receipts
     'src/pages/QuoteAcceptance.tsx', // the public /q/:token signing page
+    'src/components/pricing/QuoteGeneratorDialog.tsx', // the merchant preview
   ];
 
   it.each(MERCHANT_FACING)('%s calls stripInternalCostRefs', (file) => {

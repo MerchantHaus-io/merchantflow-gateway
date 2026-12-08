@@ -87,6 +87,13 @@ interface LightweightContact {
 }
 
 // Mapping of status keys to human-friendly labels
+/**
+ * Radix Select (2.x) throws on `<SelectItem value="">`, and it mounts its items
+ * even while closed, so an empty-value "None" option crashed this form as soon
+ * as it rendered. "None" uses this sentinel and maps back to "" (no link).
+ */
+const NO_LINK = "__none__";
+
 const statusLabels: Record<Task["status"], string> = {
   open: "Open",
   in_progress: "In Progress",
@@ -652,12 +659,15 @@ const Tasks = () => {
                           <Link2 className="h-3.5 w-3.5" />
                           Link to Opportunity
                         </Label>
-                        <Select value={relatedOpportunityId} onValueChange={setRelatedOpportunityId}>
+                        <Select
+                          value={relatedOpportunityId}
+                          onValueChange={(v) => setRelatedOpportunityId(v === NO_LINK ? "" : v)}
+                        >
                           <SelectTrigger>
                             <SelectValue placeholder="Select opportunity (optional)" />
                           </SelectTrigger>
                           <SelectContent>
-                            <SelectItem value="">None</SelectItem>
+                            <SelectItem value={NO_LINK}>None</SelectItem>
                             {opportunities.map((opp) => (
                               <SelectItem key={opp.id} value={opp.id}>
                                 <div className="flex items-center gap-1.5">
@@ -675,12 +685,15 @@ const Tasks = () => {
                           <User className="h-3.5 w-3.5" />
                           Link to Contact
                         </Label>
-                        <Select value={relatedContactId} onValueChange={setRelatedContactId}>
+                        <Select
+                          value={relatedContactId}
+                          onValueChange={(v) => setRelatedContactId(v === NO_LINK ? "" : v)}
+                        >
                           <SelectTrigger>
                             <SelectValue placeholder="Select contact (optional)" />
                           </SelectTrigger>
                           <SelectContent>
-                            <SelectItem value="">None</SelectItem>
+                            <SelectItem value={NO_LINK}>None</SelectItem>
                             {contacts.map((contact) => (
                               <SelectItem key={contact.id} value={contact.id}>
                                 <div className="flex items-center gap-1.5">

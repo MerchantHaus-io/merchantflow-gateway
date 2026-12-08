@@ -1,6 +1,8 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { formatDistanceToNow, format } from "date-fns";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { supabase } from "@/integrations/supabase/client";
+import { NEW_DEAL_STAGE, cleanContactField, findContactByEmail } from "@/lib/dealWrites";
 import { Contact, Account, TEAM_MEMBERS, STAGE_CONFIG, OpportunityStage } from "@/types/opportunity";
 import { AppLayout } from "@/components/AppLayout";
 import { QueryErrorCard } from "@/components/QueryErrorCard";
@@ -198,11 +200,11 @@ const Contacts = () => {
     const { error: cErr } = await supabase
       .from('contacts')
       .update({
-        first_name: rowEditData.first_name || null,
-        last_name: rowEditData.last_name || null,
-        email: rowEditData.email || null,
-        phone: rowEditData.phone || null,
-        fax: rowEditData.fax || null,
+        first_name: cleanContactField('first_name', rowEditData.first_name),
+        last_name: cleanContactField('last_name', rowEditData.last_name),
+        email: cleanContactField('email', rowEditData.email),
+        phone: cleanContactField('phone', rowEditData.phone),
+        fax: cleanContactField('fax', rowEditData.fax),
         account_id: rowEditData.account_id || target?.account_id || null,
       })
       .eq('id', rowEditId);
@@ -235,15 +237,16 @@ const Contacts = () => {
   };
   const commitInlineEdit = async () => {
     if (!inlineEditId || !inlineEditField) return;
+    const cleaned = cleanContactField(inlineEditField, inlineEditValue);
     const { error } = await supabase
       .from('contacts')
-      .update({ [inlineEditField]: inlineEditValue || null })
+      .update({ [inlineEditField]: cleaned })
       .eq('id', inlineEditId);
     if (error) {
       toast.error('Failed to save');
     } else {
       setContacts((prev: ContactWithAccount[]) =>
-        prev.map(c => c.id === inlineEditId ? { ...c, [inlineEditField!]: inlineEditValue } : c)
+        prev.map(c => c.id === inlineEditId ? { ...c, [inlineEditField!]: cleaned } : c)
       );
       toast.success('Saved');
     }
@@ -275,6 +278,39 @@ const Contacts = () => {
   // Detail side panel (replaces detail Dialog)
   const [selectedContact, setSelectedContact] = useState<ContactWithAccount | null>(null);
   const [detailTab, setDetailTab] = useState('overview');
+  const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
+
+  /**
+   * Open a contact's side panel by id. Falls back to fetching the one row,
+   * because the list is capped (1000 rows) and a deep link can point past it.
+   */
+  const openContactById = useCallback(async (id: string) => {
+    const inList = contacts.find((c) => c.id === id);
+    if (inList) {
+      setSelectedContact(inList);
+      setDetailTab('overview');
+      return;
+    }
+    const { data } = await supabase
+      .from('contacts')
+      .select(`id, account_id, first_name, last_name, email, phone, fax, created_at, account:accounts(name), opportunities(id, assigned_to, stage)`)
+      .eq('id', id)
+      .maybeSingle();
+    if (!data) {
+      toast.error("That contact couldn't be found");
+      return;
+    }
+    const row = data as ContactQueryResult;
+    setSelectedContact({
+      ...row,
+      assigned_to: row.opportunities?.[0]?.assigned_to || null,
+      stage: row.opportunities?.[0]?.stage || null,
+      opportunity_id: row.opportunities?.[0]?.id || null,
+      last_activity_at: null,
+    } as ContactWithAccount);
+    setDetailTab('overview');
+  }, [contacts]);
 
   // Bulk selection — identical to original
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
@@ -564,7 +600,7 @@ const Contacts = () => {
     });
   };
 
-  const openNewDialog = () => {
+  const openNewDialog = useCallback(() => {
     setFormData({
       first_name: '',
       last_name: '',
@@ -577,7 +613,27 @@ const Contacts = () => {
     setIsNewAccount(false);
     setNewAccountName('');
     setIsNewDialogOpen(true);
-  };
+  }, [accounts]);
+
+  // Deep links into this page. The header's +New -> Contact sends ?new=true and
+  // Accounts / My Tasks send ?highlight=<contact id>; nothing read either, so
+  // both landed on the plain list. Each URL is consumed once, then cleared.
+  const consumedParamsRef = useRef<string | null>(null);
+  useEffect(() => {
+    const wantsNew = ['true', '1'].includes(searchParams.get('new') ?? '');
+    const highlight = searchParams.get('highlight');
+    if (!wantsNew && !highlight) return;
+    if (highlight && loading) return; // open the panel from the loaded list
+    const key = searchParams.toString();
+    if (consumedParamsRef.current === key) return;
+    consumedParamsRef.current = key;
+    if (wantsNew) openNewDialog();
+    if (highlight) void openContactById(highlight);
+    const next = new URLSearchParams(searchParams);
+    next.delete('new');
+    next.delete('highlight');
+    setSearchParams(next, { replace: true });
+  }, [searchParams, setSearchParams, loading, openNewDialog, openContactById]);
 
   const handleDeleteContact = async (contactId: string) => {
     try {
@@ -598,11 +654,11 @@ const Contacts = () => {
     const { error: contactError } = await supabase
       .from('contacts')
       .update({
-        first_name: data.first_name || null,
-        last_name: data.last_name || null,
-        email: data.email || null,
-        phone: data.phone || null,
-        fax: data.fax || null,
+        first_name: cleanContactField('first_name', data.first_name),
+        last_name: cleanContactField('last_name', data.last_name),
+        email: cleanContactField('email', data.email),
+        phone: cleanContactField('phone', data.phone),
+        fax: cleanContactField('fax', data.fax),
         account_id: data.account_id || editingContact.account_id,
       })
       .eq('id', editingContact.id);
@@ -628,31 +684,44 @@ const Contacts = () => {
   useEffect(() => { if (editingContact) resetInitialData(); }, [editingContact, resetInitialData]);
 
   // ─── Create contact — identical to original ──────────────────────────────────
+  const [creatingContact, setCreatingContact] = useState(false);
   const handleCreateContact = async () => {
+    if (creatingContact) return; // a second click used to insert a second row
+    // Every check runs before anything is written. The account used to be
+    // inserted first, so a contact refused afterwards left an orphan account.
+    if (isNewAccount && !newAccountName.trim()) { toast.error('Please enter a company name'); return; }
+    if (!isNewAccount && !formData.account_id) { toast.error('Please select an account'); return; }
+    if (!formData.first_name.trim() && !formData.last_name.trim()) { toast.error('Please enter a name'); return; }
+    setCreatingContact(true);
     try {
+      // Same email twice is the same person: offer the existing record instead
+      // of creating the duplicate the support linker later trips over.
+      const existing = await findContactByEmail(formData.email);
+      if (existing) {
+        const name = [existing.first_name, existing.last_name].filter(Boolean).join(' ') || 'another contact';
+        toast.error(`That email already belongs to ${name}`, {
+          action: { label: 'Open', onClick: () => openContactById(existing.id) },
+        });
+        return;
+      }
       let accountId = formData.account_id;
       if (isNewAccount) {
-        if (!newAccountName.trim()) { toast.error('Please enter a company name'); return; }
         const { data: newAccount, error: accountError } = await supabase
           .from('accounts')
-          .insert({ name: newAccountName.trim() })
+          .insert({ name: newAccountName.replace(/\s+/g, ' ').trim() })
           .select('id')
           .single();
         if (accountError || !newAccount) { toast.error('Failed to create account'); return; }
         accountId = newAccount.id;
         fetchAccounts();
-      } else if (!accountId) {
-        toast.error('Please select an account');
-        return;
       }
-      if (!formData.first_name && !formData.last_name) { toast.error('Please enter a name'); return; }
       const { error } = await supabase.from('contacts').insert({
         account_id: accountId,
-        first_name: formData.first_name || null,
-        last_name: formData.last_name || null,
-        email: formData.email || null,
-        phone: formData.phone || null,
-        fax: formData.fax || null,
+        first_name: cleanContactField('first_name', formData.first_name),
+        last_name: cleanContactField('last_name', formData.last_name),
+        email: cleanContactField('email', formData.email),
+        phone: cleanContactField('phone', formData.phone),
+        fax: cleanContactField('fax', formData.fax),
       });
       if (error) { toast.error('Failed to create contact'); return; }
       toast.success('Contact created');
@@ -661,6 +730,8 @@ const Contacts = () => {
     } catch (err) {
       console.error(err);
       toast.error('An unexpected error occurred');
+    } finally {
+      setCreatingContact(false);
     }
   };
 
@@ -671,14 +742,16 @@ const Contacts = () => {
       return;
     }
     try {
-      const { error } = await supabase.from('opportunities').insert({
+      const { data: created, error } = await supabase.from('opportunities').insert({
         account_id: contact.account_id,
         contact_id: contact.id,
-        stage: 'application_started',
+        stage: NEW_DEAL_STAGE,
         status: 'active',
+      }).select('id').single();
+      if (error || !created) { toast.error('Failed to create opportunity'); return; }
+      toast.success('Contact converted to opportunity', {
+        action: { label: 'Open deal', onClick: () => navigate(`/opportunities/${created.id}`) },
       });
-      if (error) { toast.error('Failed to create opportunity'); return; }
-      toast.success('Contact converted to opportunity');
       fetchContacts();
     } catch (err) {
       console.error(err);
@@ -1696,7 +1769,9 @@ const Contacts = () => {
             </div>
             <div className="flex justify-end gap-2 pt-2">
               <Button variant="outline" onClick={() => setIsNewDialogOpen(false)}>Cancel</Button>
-              <Button onClick={handleCreateContact}>Create Contact</Button>
+              <Button onClick={handleCreateContact} disabled={creatingContact}>
+                {creatingContact ? 'Creating…' : 'Create Contact'}
+              </Button>
             </div>
           </div>
         </DialogContent>

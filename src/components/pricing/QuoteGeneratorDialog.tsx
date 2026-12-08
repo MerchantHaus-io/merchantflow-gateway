@@ -73,6 +73,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { confirmAutoEmail } from "@/components/EmailSendConfirm";
 import quoteHeader from "@/assets/quote-header.png";
 import { buildEditorialQuotePdf, type QuotePdfInput } from "@/lib/quotePdf";
+import { stripInternalCostRefs } from "@/lib/redactCost";
 
 type BillingCycle = "monthly" | "annual";
 
@@ -1403,7 +1404,7 @@ export function QuoteGeneratorDialog({
                             {l.bundled && <span className="ml-2 text-[10px] uppercase tracking-wider text-emerald-700">Included</span>}
                           </td>
                           <td className="p-2.5 text-xs text-muted-foreground">
-                            {l.perEvent ? `${fmt(l.perEvent.resale)} ${l.perEvent.label}` : l.description}
+                            {l.perEvent ? `${fmt(l.perEvent.resale)} ${l.perEvent.label}` : stripInternalCostRefs(l.description)}
                           </td>
                           <td className="p-2.5 text-right">{l.bundled ? "—" : `${fmt(l.resale)}/mo`}</td>
                         </tr>
@@ -1414,7 +1415,7 @@ export function QuoteGeneratorDialog({
                           <td className="p-2.5 text-xs text-muted-foreground">
                             {f.cadence === "per_transaction"
                               ? `${fmt(f.resale)} per transaction · billed on actual volume`
-                              : f.description}
+                              : stripInternalCostRefs(f.description)}
                           </td>
                           <td className="p-2.5 text-right">
                             {f.cadence === "monthly" ? `${fmt(f.resale)}/mo` : `${fmt(f.resale)}/txn`}
@@ -1425,7 +1426,7 @@ export function QuoteGeneratorDialog({
                         <tr className="border-b">
                           <td className="p-2.5 font-medium">{activation.label}</td>
                           <td className="p-2.5 text-xs text-muted-foreground">
-                            {activation.description} · one-time
+                            {stripInternalCostRefs(activation.description)} · one-time
                           </td>
                           <td className="p-2.5 text-right font-semibold">
                             {fmt(activation.amount)}
@@ -1443,7 +1444,7 @@ export function QuoteGeneratorDialog({
                           <tr key={`anc-${a.id}`} className="border-b">
                             <td className="p-2.5">{a.label}</td>
                             <td className="p-2.5 text-xs text-muted-foreground">
-                              {waived && a.waivedDescription ? a.waivedDescription : a.description}
+                              {stripInternalCostRefs(waived && a.waivedDescription ? a.waivedDescription : a.description)}
                             </td>
                             <td className="p-2.5 text-right">
                               {waived ? (

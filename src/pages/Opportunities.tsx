@@ -60,7 +60,9 @@ import { useIsMobile } from "@/hooks/use-mobile";
 import { cn } from "@/lib/utils";
 import OpportunityDetailModal from "@/components/OpportunityDetailModal";
 import { PricingBadges } from "@/components/PricingBadges";
-import NewApplicationModal from "@/components/NewApplicationModal";
+import NewApplicationModal, { type ApplicationFormData } from "@/components/NewApplicationModal";
+import { ToastAction } from "@/components/ui/toast";
+import { createApplication, NEW_DEAL_STAGE } from "@/lib/dealWrites";
 import { LeadIntakeDialog } from "@/components/LeadIntakeDialog";
 import {
   DropdownMenu,
@@ -323,9 +325,12 @@ const Opportunities = () => {
     }
   }, [searchQuery, stageFilter, ownerFilter, pipelineFilter, outcomeFilter, viewTab, viewMode, setSearchParams]);
 
-  // Handle ?new=true query param from sidebar navigation
+  // Handle ?new=true from the header's +New fallback, Accounts and Home. Home
+  // sent ?new=1 and Accounts ?new=true; only 'true' used to open the form, so
+  // Home's "New opportunity" button landed on the plain list.
   useEffect(() => {
-    if (searchParams.get('new') === 'true') {
+    const flag = searchParams.get('new');
+    if (flag === 'true' || flag === '1') {
       setShowNewModal(true);
       // Clear only the param we consumed — setSearchParams({}) wiped every
       // other query param on the URL along with it.
@@ -553,6 +558,32 @@ const Opportunities = () => {
     });
   }, [filteredOpportunities]);
 
+  // The form used to be wired to fetchOpportunities, which saved nothing: a rep
+  // could fill in a whole application here and lose it on submit. It now
+  // writes through the same path as /pipeline (src/lib/dealWrites.ts).
+  const handleCreateApplication = async (formData: ApplicationFormData) => {
+    try {
+      const { opportunityId } = await createApplication(formData, user);
+      await fetchOpportunities();
+      toast({
+        title: "Deal created",
+        description: `${formData.companyName.trim() || "The new deal"} is in Discovery.`,
+        action: (
+          <ToastAction altText="Open the new deal" onClick={() => navigate(`/opportunities/${opportunityId}`)}>
+            Open deal
+          </ToastAction>
+        ),
+      });
+    } catch (error) {
+      console.error("Error creating application:", error);
+      toast({
+        title: "Couldn't create the deal",
+        description: error instanceof Error ? error.message : "Nothing was saved. Please try again.",
+        variant: "destructive",
+      });
+    }
+  };
+
   const navigateToOpportunity = (opp: Opportunity) => {
     navigate(`/opportunities/${opp.id}`);
   };
@@ -585,7 +616,7 @@ const Opportunities = () => {
         ? GATEWAY_ONLY_PIPELINE_STAGES 
         : PROCESSING_PIPELINE_STAGES;
       if (!validStages.includes(opp.stage as OpportunityStage)) {
-        updatePayload.stage = 'application_started';
+        updatePayload.stage = NEW_DEAL_STAGE;
       }
     }
     
@@ -1622,7 +1653,7 @@ const Opportunities = () => {
         <NewApplicationModal
           open={showNewModal}
           onClose={() => setShowNewModal(false)}
-          onSubmit={fetchOpportunities}
+          onSubmit={handleCreateApplication}
         />
 
         <LeadIntakeDialog

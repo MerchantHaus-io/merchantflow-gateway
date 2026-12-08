@@ -14,6 +14,7 @@ import { Building2, User, Briefcase, FileText, Activity, Pencil, X, Upload, Tras
 import { QuoteGeneratorDialog } from "./pricing/QuoteGeneratorDialog";
 import { Skeleton } from "@/components/ui/skeleton";
 import { supabase } from "@/integrations/supabase/client";
+import { cleanContactField, DealIsWonError, markDealDead } from "@/lib/dealWrites";
 import { syncAccountReferrerForOpportunity } from "@/lib/referrerAssignment";
 import { toast } from "sonner";
 import { confirmAutoEmail } from "@/components/EmailSendConfirm";
@@ -639,11 +640,11 @@ const OpportunityDetailModal = ({ opportunity, onClose, onUpdate, onMarkAsDead, 
       const { error: contactError } = await supabase
         .from('contacts')
         .update({
-          first_name: data.firstName || null,
-          last_name: data.lastName || null,
-          email: data.email || null,
-          phone: data.phone || null,
-          fax: data.fax || null,
+          first_name: cleanContactField('first_name', data.firstName),
+          last_name: cleanContactField('last_name', data.lastName),
+          email: cleanContactField('email', data.email),
+          phone: cleanContactField('phone', data.phone),
+          fax: cleanContactField('fax', data.fax),
         })
         .eq('id', contact.id);
       
@@ -816,27 +817,9 @@ const OpportunityDetailModal = ({ opportunity, onClose, onUpdate, onMarkAsDead, 
   const handleMarkAsDead = async () => {
     if (!opportunity) return;
     try {
-      const { error } = await supabase
-        .from('opportunities')
-        .update({ status: 'dead', outcome_status: 'no_decision', outcome_reason: 'No response', outcome_closed_at: new Date().toISOString(), outcome_closed_by: user?.email })
-        .eq('id', opportunity.id);
-
-      if (!error) {
-        await supabase
-          .from('accounts')
-          .update({ status: 'dead' })
-          .eq('id', opportunity.account_id);
-      }
-
-      if (error) throw error;
-
-      await supabase.from('activities').insert({
-        opportunity_id: opportunity.id,
-        type: 'status_change',
-        description: 'Marked as Dead/Archived',
-        user_id: user?.id,
-        user_email: user?.email,
-      });
+      // Shared with the deal page (src/lib/dealWrites.ts): the account only
+      // goes dead when no other deal on it is live or won.
+      await markDealDead(opportunity, user);
 
       setShowDeadDialog(false);
       setShowDeathSplash(true);
@@ -848,7 +831,7 @@ const OpportunityDetailModal = ({ opportunity, onClose, onUpdate, onMarkAsDead, 
       }, 2000);
     } catch (error) {
       console.error('Error marking as dead:', error);
-      toast.error("Failed to mark as dead");
+      toast.error(error instanceof DealIsWonError ? error.message : "Failed to mark as dead");
       setShowDeadDialog(false);
     }
   };

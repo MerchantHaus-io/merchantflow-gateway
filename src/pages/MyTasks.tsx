@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { Link } from "react-router-dom";
 import { formatDistanceToNow } from "date-fns";
 import { AppLayout } from "@/components/AppLayout";
 import { QueryErrorCard } from "@/components/QueryErrorCard";
@@ -49,6 +50,13 @@ interface LightweightContact {
   last_name: string | null;
   email: string | null;
 }
+
+/**
+ * Radix Select (2.x) throws on `<SelectItem value="">`, and it mounts its items
+ * even while closed, so an empty-value "None" option crashed this form as soon
+ * as it rendered. "None" uses this sentinel and maps back to "" (no link).
+ */
+const NO_LINK = "__none__";
 
 const statusCopy: Record<Task["status"], string> = {
   open: "Open",
@@ -180,8 +188,22 @@ const MyTasks = () => {
                         <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
                           <span>Assignee: {resolveDisplayName(task.assignee)}</span>
                           {task.createdAt && <span>· {formatDistanceToNow(new Date(task.createdAt), { addSuffix: true }).replace('about ', '')}</span>}
-                         {task.relatedOpportunityId && <Badge variant="muted">Application: {task.relatedOpportunityId}</Badge>}
-                          {task.relatedContactId && <Badge variant="muted">Contact: {task.relatedContactId}</Badge>}
+                          {task.relatedOpportunityId && (
+                            <Link
+                              to={`/opportunities/${task.relatedOpportunityId}`}
+                              className="underline-offset-2 hover:text-foreground hover:underline"
+                            >
+                              Deal: {task.accountName || "open deal"}
+                            </Link>
+                          )}
+                          {task.relatedContactId && (
+                            <Link
+                              to={`/contacts?highlight=${task.relatedContactId}`}
+                              className="underline-offset-2 hover:text-foreground hover:underline"
+                            >
+                              Contact: {task.contactName || "open contact"}
+                            </Link>
+                          )}
                         </div>
                       </div>
                       <div className="flex items-center gap-2">
@@ -287,13 +309,13 @@ const MyTasks = () => {
                       ) : (
                         <Select
                           value={relatedOpportunityId}
-                          onValueChange={setRelatedOpportunityId}
+                          onValueChange={(v) => setRelatedOpportunityId(v === NO_LINK ? "" : v)}
                         >
                           <SelectTrigger>
                             <SelectValue placeholder="Optional: link to an application" />
                           </SelectTrigger>
                           <SelectContent>
-                            <SelectItem value="">No application</SelectItem>
+                            <SelectItem value={NO_LINK}>No application</SelectItem>
                             {opportunities.map((opp) => (
                               <SelectItem key={opp.id} value={opp.id}>
                                 {getOpportunityLabel(opp)}
@@ -312,12 +334,12 @@ const MyTasks = () => {
                           Loading contacts…
                         </div>
                       ) : (
-                        <Select value={relatedContactId} onValueChange={setRelatedContactId}>
+                        <Select value={relatedContactId} onValueChange={(v) => setRelatedContactId(v === NO_LINK ? "" : v)}>
                           <SelectTrigger>
                             <SelectValue placeholder="Optional: link to a contact" />
                           </SelectTrigger>
                           <SelectContent>
-                            <SelectItem value="">No contact</SelectItem>
+                            <SelectItem value={NO_LINK}>No contact</SelectItem>
                             {contacts.map((contact) => (
                               <SelectItem key={contact.id} value={contact.id}>
                                 {[contact.first_name, contact.last_name].filter(Boolean).join(" ") || contact.email || contact.id}

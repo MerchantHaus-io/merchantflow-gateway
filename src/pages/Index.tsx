@@ -3,6 +3,7 @@ import { useSearchParams } from "react-router-dom";
 import UnifiedPipelineBoard from "@/components/UnifiedPipelineBoard";
 import { PortalActivationDialog } from "@/components/opportunity-detail/PortalActivationDialog";
 import NewApplicationModal, { ApplicationFormData } from "@/components/NewApplicationModal";
+import { createApplication, NEW_DEAL_STAGE } from "@/lib/dealWrites";
 import { AppLayout } from "@/components/AppLayout";
 import { ACTIVE_PIPELINE_STAGES, getServiceType, ServiceType, OnboardingWizardState, Opportunity, OpportunityStage, OutcomeStatus, migrateStage, STAGE_CONFIG, EMAIL_TO_USER, TEAM_MEMBERS } from "@/types/opportunity";
 import { useToast } from "@/hooks/use-toast";
@@ -347,7 +348,10 @@ const Index = () => {
       .insert({
         account_id: baseOpportunity.account_id,
         contact_id: baseOpportunity.contact_id,
-        stage: 'application_started',
+        stage: NEW_DEAL_STAGE,
+        // The gateway twin: without this the column default ('processing')
+        // put it back in the processing lane on the next load.
+        service_type: 'gateway_only',
         status: 'active',
         referral_source: baseOpportunity.referral_source || null,
         username: baseOpportunity.username || null,
@@ -568,90 +572,8 @@ const Index = () => {
   }, [opportunities, dateRange, filterBy, assigneeFilter, currentUserDisplayName]);
   const handleNewApplication = async (formData: ApplicationFormData) => {
     try {
-      let accountId: string;
-      let contactId: string;
-
-      // Use existing account or create new one
-      if (formData.existingAccountId) {
-        accountId = formData.existingAccountId;
-      } else {
-        const {
-          data: account,
-          error: accountError
-        } = await supabase.from('accounts').insert({
-          name: formData.companyName,
-          address1: formData.address || null,
-          address2: formData.address2 || null,
-          city: formData.city || null,
-          state: formData.state || null,
-          zip: formData.zip || null,
-          country: formData.country || null,
-          website: formData.website || null
-        }).select('id').single();
-        if (accountError) throw accountError;
-        accountId = account.id;
-      }
-
-      // Use existing contact or create new one
-      if (formData.existingContactId) {
-        contactId = formData.existingContactId;
-      } else {
-        const {
-          data: contact,
-          error: contactError
-        } = await supabase.from('contacts').insert({
-          account_id: accountId,
-          first_name: formData.firstName,
-          last_name: formData.lastName,
-          email: formData.email,
-          phone: formData.phone,
-          fax: formData.fax || null
-        }).select('id').single();
-        if (contactError) throw contactError;
-        contactId = contact.id;
-      }
-      const {
-        error: opportunityError
-      } = await supabase.from('opportunities').insert({
-        account_id: accountId,
-        contact_id: contactId,
-        stage: 'application_started',
-        referral_source: formData.referralSource || null,
-        username: formData.username || null,
-        processing_services: formData.serviceType === 'processing' && formData.processingServices.length > 0
-          ? formData.processingServices
-          : formData.serviceType === 'gateway_only' ? [] : null,
-        value_services: formData.valueServices
-          ? [formData.valueServices]
-          : formData.serviceType === 'gateway_only'
-            ? ['Gateway']
-            : null,
-        timezone: formData.timezone || null,
-        language: formData.language || null,
-        agree_to_terms: true
-      }).select('id').single();
-      if (opportunityError) throw opportunityError;
-      
-      // Log opportunity creation activity
-      const { data: oppData } = await supabase
-        .from('opportunities')
-        .select('id')
-        .eq('account_id', accountId)
-        .eq('contact_id', contactId)
-        .order('created_at', { ascending: false })
-        .limit(1)
-        .single();
-      
-      if (oppData) {
-        await supabase.from('activities').insert({
-          opportunity_id: oppData.id,
-          type: 'opportunity_created',
-          description: `Opportunity created for ${formData.companyName}`,
-          user_id: user?.id,
-          user_email: user?.email,
-        });
-      }
-      
+      // Shared with /opportunities so both create the same rows (src/lib/dealWrites.ts).
+      await createApplication(formData, user);
       await fetchOpportunities();
       setSplashType("1up");
       toast({

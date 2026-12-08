@@ -47,6 +47,7 @@ import {
 } from "lucide-react";
 import { format, formatDistanceToNow } from "date-fns";
 import { supabase } from "@/integrations/supabase/client";
+import { cleanContactField, DealIsWonError, markDealDead } from "@/lib/dealWrites";
 import { toast } from "sonner";
 import { useUserRole } from "@/hooks/useUserRole";
 import { useAuth } from "@/contexts/AuthContext";
@@ -675,11 +676,11 @@ const OpportunityDetail = () => {
       await supabase
         .from('contacts')
         .update({
-          first_name: data.firstName || null,
-          last_name: data.lastName || null,
-          email: data.email || null,
-          phone: data.phone || null,
-          fax: data.fax || null,
+          first_name: cleanContactField('first_name', data.firstName),
+          last_name: cleanContactField('last_name', data.lastName),
+          email: cleanContactField('email', data.email),
+          phone: cleanContactField('phone', data.phone),
+          fax: cleanContactField('fax', data.fax),
         })
         .eq('id', contact.id);
     }
@@ -773,32 +774,19 @@ const OpportunityDetail = () => {
 
   const handleMarkAsDead = async () => {
     if (!opportunity) return;
-    
-    const { error } = await supabase
-      .from('opportunities')
-      .update({ status: 'dead', stage: 'closed_lost' })
-      .eq('id', opportunity.id);
 
-    if (!error) {
-      // Also mark the account as dead
-      await supabase
-        .from('accounts')
-        .update({ status: 'dead' })
-        .eq('id', opportunity.account_id);
-    }
-
-    if (error) {
-      toast.error("Failed to mark as dead");
+    // Shared with the pipeline modal (src/lib/dealWrites.ts). This copy used to
+    // store stage 'closed_lost' — not a stage — with no outcome, which
+    // migrateStage() reads back as Discovery; and it killed the account even
+    // when the merchant had other live or won deals.
+    try {
+      await markDealDead(opportunity, user);
+    } catch (error) {
+      console.error('Error marking as dead:', error);
+      toast.error(error instanceof DealIsWonError ? error.message : "Failed to mark as dead");
+      setShowDeadDialog(false);
       return;
     }
-
-    await supabase.from('activities').insert({
-      opportunity_id: opportunity.id,
-      type: 'status_change',
-      description: 'Marked as Dead/Archived',
-      user_id: user?.id,
-      user_email: user?.email,
-    });
 
     setShowDeadDialog(false);
     setShowDeathSplash(true);
@@ -964,12 +952,16 @@ const OpportunityDetail = () => {
                             <TooltipContent>Edit</TooltipContent>
                           </Tooltip>
                           
-                          {opportunity.status !== 'dead' && (
+                          {/* Not on won deals: marking one dead used to overwrite the win. */}
+                          {opportunity.status !== 'dead' &&
+                            opportunity.stage !== 'closed_won' &&
+                            opportunity.outcome_status !== 'closed_won' && (
                             <Tooltip>
                               <TooltipTrigger asChild>
                                 <Button
                                   variant="outline"
                                   size="icon"
+                                  aria-label="Mark as dead"
                                   className="text-[hsl(var(--toxic))] border-[hsl(var(--toxic))] hover:bg-[hsl(var(--toxic))]/10"
                                   onClick={() => setShowDeadDialog(true)}
                                 >
