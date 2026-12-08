@@ -140,7 +140,7 @@ const Auth = () => {
 
       {/* Scene background — artwork sits right, form overlays the open left side */}
       <div aria-hidden className="pointer-events-none absolute inset-0">
-        <img src={loginScene.url} alt="" fetchPriority="high" className="h-full w-full object-cover object-[70%_center]" />
+        <img src={loginScene.url} alt="" fetchPriority="high" decoding="async" onLoad={(e) => { const img = e.currentTarget; (img.decode ? img.decode() : Promise.resolve()).catch(() => {}).finally(() => { img.style.opacity = "1"; }); }} onError={(e) => { e.currentTarget.style.display = "none"; }} style={{ opacity: 0, transition: "opacity 700ms ease-out" }} className="h-full w-full object-cover object-[70%_center]" />
         <div className="absolute inset-0 bg-gradient-to-r from-background/30 to-transparent" />
       </div>
 
