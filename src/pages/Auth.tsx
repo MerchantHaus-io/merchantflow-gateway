@@ -139,10 +139,11 @@ const Auth = () => {
 
       {/* Ambient flair: drifting brand glows over a slowly panning grid */}
       <div aria-hidden className="auth-flair pointer-events-none absolute inset-0 overflow-hidden">
-        <div className="absolute inset-0 opacity-[0.12]" style={{ backgroundImage: 'linear-gradient(hsl(var(--foreground)) 1px, transparent 1px), linear-gradient(90deg, hsl(var(--foreground)) 1px, transparent 1px)', backgroundSize: '48px 48px', maskImage: 'radial-gradient(ellipse at center, black 30%, transparent 75%)', WebkitMaskImage: 'radial-gradient(ellipse at center, black 30%, transparent 75%)', animation: 'auth-grid-pan 6s linear infinite' }} />
-        <div className="absolute -top-[15%] -left-[10%] h-[55vmax] w-[55vmax] rounded-full blur-3xl opacity-70" style={{ background: 'radial-gradient(circle, hsl(var(--primary) / 0.55), transparent 65%)', animation: 'auth-drift-a 18s ease-in-out infinite' }} />
-        <div className="absolute -bottom-[20%] -right-[10%] h-[50vmax] w-[50vmax] rounded-full blur-3xl opacity-60" style={{ background: 'radial-gradient(circle, hsl(var(--accent) / 0.6), transparent 65%)', animation: 'auth-drift-b 22s ease-in-out infinite' }} />
-        <div className="absolute top-[35%] left-[40%] h-[30vmax] w-[30vmax] rounded-full blur-3xl" style={{ background: 'radial-gradient(circle, hsl(var(--primary) / 0.3), transparent 70%)', animation: 'auth-drift-c 14s ease-in-out infinite' }} />
+        <div className="absolute inset-0 opacity-[0.17]" style={{ backgroundImage: 'linear-gradient(hsl(var(--foreground)) 1px, transparent 1px), linear-gradient(90deg, hsl(var(--foreground)) 1px, transparent 1px)', backgroundSize: '48px 48px', maskImage: 'radial-gradient(ellipse at center, black 35%, transparent 78%)', WebkitMaskImage: 'radial-gradient(ellipse at center, black 35%, transparent 78%)', animation: 'auth-grid-pan 6s linear infinite' }} />
+        <div className="absolute -top-[15%] -left-[10%] h-[58vmax] w-[58vmax] rounded-full blur-3xl opacity-90" style={{ background: 'radial-gradient(circle, hsl(var(--primary) / 0.7), transparent 66%)', animation: 'auth-drift-a 18s ease-in-out infinite' }} />
+        <div className="absolute -bottom-[20%] -right-[10%] h-[54vmax] w-[54vmax] rounded-full blur-3xl opacity-85" style={{ background: 'radial-gradient(circle, hsl(var(--accent) / 0.75), transparent 66%)', animation: 'auth-drift-b 22s ease-in-out infinite' }} />
+        <div className="absolute top-[35%] left-[40%] h-[34vmax] w-[34vmax] rounded-full blur-3xl opacity-80" style={{ background: 'radial-gradient(circle, hsl(var(--primary) / 0.45), transparent 70%)', animation: 'auth-drift-c 14s ease-in-out infinite' }} />
+        <div className="absolute top-[8%] right-[18%] h-[26vmax] w-[26vmax] rounded-full blur-3xl opacity-70" style={{ background: 'radial-gradient(circle, hsl(var(--accent) / 0.4), transparent 70%)', animation: 'auth-drift-c 26s ease-in-out infinite reverse' }} />
       </div>
 
       {/* Animated rainbow sweep — matches Daily Spread exactly */}
