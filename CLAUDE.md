@@ -121,7 +121,7 @@ missing-script error, which reads like a passing run to a careless agent.
 
 ```bash
 npx tsc --noEmit -p tsconfig.app.json   # typecheck — must be silent
-npm run lint                            # eslint . — 0 errors, 314 inherited warnings (30 Nov 2026)
+npm run lint                            # eslint . — 0 errors, 314 inherited warnings (8 Dec 2026)
 npx vitest run                          # full suite
 npx vitest run redactCost               # the cost-redaction guard specifically
 npm run build                           # vite build
@@ -137,10 +137,10 @@ back after editing them.
 
 | Check | Current state | As of |
 |---|---|---|
-| `npx tsc --noEmit -p tsconfig.app.json` | silent | 30 Nov 2026 |
-| `npm run lint` | **0 errors**, 314 warnings | 30 Nov 2026 |
-| `npx vitest run` | 503 passing, 36 files | 30 Nov 2026 |
-| `npm run build` | succeeds; chunk-size warnings are expected | 30 Nov 2026 |
+| `npx tsc --noEmit -p tsconfig.app.json` | silent | 8 Dec 2026 |
+| `npm run lint` | **0 errors**, 314 warnings | 8 Dec 2026 |
+| `npx vitest run` | 718 passing, 49 files | 8 Dec 2026 |
+| `npm run build` | succeeds; chunk-size warnings are expected | 8 Dec 2026 |
 
 A rise in the lint **error** count is a regression. Inherited warnings are not.
 
@@ -169,6 +169,20 @@ analytics, research and draft-check test files. Every test passes.
 
 Re-dated 30 Nov 2026 on `main` at `30dc5f6`: 503 / 36 and 314 warnings — moved by the
 outreach suppression and cadence work in PRs #145–#149.
+
+Re-dated 8 Dec 2026 on `main` at `a55c42c`: 718 / 49 and 314 warnings. `main` read
+677 / 47 at `4272865`, just before PR #166; that rise came from unrelated commits,
+and every test passed. PR #166 added the last 41 tests, in
+`src/lib/publicQuote.test.ts` and `src/lib/dealWrites.test.ts`.
+
+**CI's first gate is `npm ci`, and it was red from 2 Dec until the lockfile was
+synced.** `f875025` added exceljs, archiver, dayjs and fast-csv to `package.json`
+without updating `package-lock.json`. `npm ci` refuses a lockfile that disagrees
+with `package.json`, so `build` failed at *Install dependencies*, before lint or
+build ran, on every push to `main` and every PR. The Netlify deploy previews stayed
+green the whole time, which made the red easy to miss. If CI fails at that step,
+run `npm install`, check that `git diff package-lock.json` only adds packages, and
+commit the lockfile.
 
 **The error row went to 1 and back to 0, and the reason is worth keeping.**
 `src/integrations/supabase/previewAuthStorage.ts:38` tripped `prefer-const`
