@@ -100,6 +100,10 @@ export function buildApplicationRows(f: ApplicationFormData) {
     },
     opportunity: {
       stage: NEW_DEAL_STAGE,
+      // Written explicitly: the column defaults to 'processing' and
+      // getServiceType() trusts it first, so a gateway-only application
+      // created without it reloaded into the processing lane.
+      service_type: f.serviceType,
       referral_source: text(f.referralSource),
       username: text(f.username),
       processing_services:
@@ -195,24 +199,63 @@ export function accountShouldDie(otherDeals: SiblingDeal[]): boolean {
   );
 }
 
+/** The reason recorded when a deal is marked dead without a chosen outcome. */
+export const MARK_DEAD_REASON = "non_responsive"; // config/outcomeReasons.ts, no_decision
+
+/** Raised instead of overwriting a won deal's outcome. */
+export class DealIsWonError extends Error {
+  constructor() {
+    super("This deal is won. Record a different outcome instead of marking it dead.");
+    this.name = "DealIsWonError";
+  }
+}
+
+const isWon = (d: SiblingDeal) => d.stage === "closed_won" || d.outcome_status === "closed_won";
+
 /**
- * Mark a deal dead the one way the board understands: status 'dead' plus a
- * 'no_decision' outcome. The stage is left alone — 'closed_lost' is not a
- * stage, and storing it made migrateStage() show the dead deal as Discovery.
+ * The update that marks a deal dead. Three rules:
+ * - a won deal is refused (the button was offered on won deals, and both old
+ *   copies overwrote the win: one replaced the stage, one the outcome);
+ * - an outcome already recorded (lost, disqualified, declined) is kept — only
+ *   the status changes;
+ * - otherwise it records 'no_decision' / 'non_responsive', the canonical pair.
+ *   The old 'No response' label matched no reason in OUTCOME_REASONS, so loss
+ *   reports filed these deals in a bucket of their own.
+ * The stage is never touched: 'closed_lost' is not a stage, and storing it
+ * made migrateStage() show the dead deal as Discovery.
  */
+export function deadDealUpdate(
+  current: SiblingDeal,
+  actor: Actor | null | undefined,
+  nowIso: string,
+): Record<string, string | null> {
+  if (isWon(current)) throw new DealIsWonError();
+  if (current.outcome_status) return { status: "dead" };
+  return {
+    status: "dead",
+    outcome_status: "no_decision",
+    outcome_reason: MARK_DEAD_REASON,
+    outcome_closed_at: nowIso,
+    outcome_closed_by: actor?.email ?? null,
+  };
+}
+
+/** Mark a deal dead (see deadDealUpdate), and its account only if nothing else on it is alive. */
 export async function markDealDead(
   opportunity: { id: string; account_id?: string | null },
   actor: Actor | null | undefined,
 ): Promise<{ accountMarkedDead: boolean }> {
+  // Read the row rather than trust the caller's copy, which may be stale.
+  const { data: current, error: readError } = await supabase
+    .from("opportunities")
+    .select("stage, outcome_status")
+    .eq("id", opportunity.id)
+    .single();
+  if (readError) throw readError;
+
   const { error } = await supabase
     .from("opportunities")
-    .update({
-      status: "dead",
-      outcome_status: "no_decision",
-      outcome_reason: "No response",
-      outcome_closed_at: new Date().toISOString(),
-      outcome_closed_by: actor?.email ?? null,
-    })
+    .update(deadDealUpdate(current ?? {}, actor, new Date().toISOString()))
     .eq("id", opportunity.id);
   if (error) throw error;
 

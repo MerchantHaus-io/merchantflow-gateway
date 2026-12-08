@@ -7,6 +7,7 @@ const mocks = vi.hoisted(() => ({
   siblings: [] as Array<Record<string, unknown>>,
   siblingsError: null as unknown,
   existingContact: null as unknown,
+  currentDeal: {} as Record<string, unknown>,
 }));
 
 vi.mock("@/integrations/supabase/client", () => {
@@ -26,6 +27,7 @@ vi.mock("@/integrations/supabase/client", () => {
     select: () => ({
       eq: () => ({
         neq: async () => ({ data: mocks.siblings, error: mocks.siblingsError }),
+        single: async () => ({ data: mocks.currentDeal, error: null }),
       }),
       ilike: (column: string, pattern: string) => {
         mocks.calls.push({ table, op: "ilike", payload: { column, pattern } });
@@ -42,11 +44,15 @@ import {
   buildApplicationRows,
   cleanContactField,
   createApplication,
+  DealIsWonError,
+  deadDealUpdate,
   escapeLike,
+  MARK_DEAD_REASON,
   findContactByEmail,
   markDealDead,
 } from "./dealWrites";
 import type { ApplicationFormData } from "@/components/NewApplicationModal";
+import { OUTCOME_REASONS } from "@/config/outcomeReasons";
 
 const form = (over: Partial<ApplicationFormData> = {}): ApplicationFormData => ({
   serviceType: "processing",
@@ -77,6 +83,7 @@ beforeEach(() => {
   mocks.siblings = [];
   mocks.siblingsError = null;
   mocks.existingContact = null;
+  mocks.currentDeal = { stage: "qualified", outcome_status: null };
 });
 
 describe("buildApplicationRows", () => {
@@ -99,6 +106,13 @@ describe("buildApplicationRows", () => {
   it("starts every deal in a real stage, never the legacy application_started", () => {
     expect(buildApplicationRows(form()).opportunity.stage).toBe("discovery");
     expect(NEW_DEAL_STAGE).not.toBe("application_started");
+  });
+
+  it("writes service_type, so a gateway deal does not reload into the processing lane", () => {
+    expect(buildApplicationRows(form()).opportunity.service_type).toBe("processing");
+    expect(
+      buildApplicationRows(form({ serviceType: "gateway_only" })).opportunity.service_type,
+    ).toBe("gateway_only");
   });
 
   it("keeps the service-type rules the pipeline page used", () => {
@@ -161,7 +175,38 @@ describe("accountShouldDie", () => {
   });
 });
 
+describe("deadDealUpdate", () => {
+  const now = "2026-12-08T00:00:00.000Z";
+
+  it("records the canonical no-decision reason", () => {
+    expect(deadDealUpdate({ stage: "qualified" }, { email: "rep@example.com" }, now)).toEqual({
+      status: "dead",
+      outcome_status: "no_decision",
+      outcome_reason: "non_responsive",
+      outcome_closed_at: now,
+      outcome_closed_by: "rep@example.com",
+    });
+    // The reason must be one the reports and re-engagement rules know.
+    expect(OUTCOME_REASONS.no_decision.map((r) => r.value)).toContain(MARK_DEAD_REASON);
+  });
+
+  it("keeps an outcome that was already recorded", () => {
+    expect(deadDealUpdate({ outcome_status: "closed_lost" }, null, now)).toEqual({ status: "dead" });
+  });
+
+  it("refuses a won deal rather than overwrite the win", () => {
+    expect(() => deadDealUpdate({ stage: "closed_won" }, null, now)).toThrow(DealIsWonError);
+    expect(() => deadDealUpdate({ outcome_status: "closed_won" }, null, now)).toThrow(DealIsWonError);
+  });
+});
+
 describe("markDealDead", () => {
+  it("writes nothing for a won deal", async () => {
+    mocks.currentDeal = { stage: "closed_won", outcome_status: "closed_won" };
+    await expect(markDealDead({ id: "o1", account_id: "a1" }, null)).rejects.toBeInstanceOf(DealIsWonError);
+    expect(mocks.calls.filter((c) => c.op !== "ilike")).toEqual([]);
+  });
+
   it("records a no_decision outcome and never writes the fake closed_lost stage", async () => {
     await markDealDead({ id: "o1", account_id: "a1" }, { email: "rep@example.com" });
     const dealUpdate = mocks.calls.find((c) => c.op === "update" && c.table === "opportunities");

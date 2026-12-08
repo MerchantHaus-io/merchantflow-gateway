@@ -47,7 +47,7 @@ import {
 } from "lucide-react";
 import { format, formatDistanceToNow } from "date-fns";
 import { supabase } from "@/integrations/supabase/client";
-import { cleanContactField, markDealDead } from "@/lib/dealWrites";
+import { cleanContactField, DealIsWonError, markDealDead } from "@/lib/dealWrites";
 import { toast } from "sonner";
 import { useUserRole } from "@/hooks/useUserRole";
 import { useAuth } from "@/contexts/AuthContext";
@@ -783,7 +783,8 @@ const OpportunityDetail = () => {
       await markDealDead(opportunity, user);
     } catch (error) {
       console.error('Error marking as dead:', error);
-      toast.error("Failed to mark as dead");
+      toast.error(error instanceof DealIsWonError ? error.message : "Failed to mark as dead");
+      setShowDeadDialog(false);
       return;
     }
 
@@ -951,12 +952,16 @@ const OpportunityDetail = () => {
                             <TooltipContent>Edit</TooltipContent>
                           </Tooltip>
                           
-                          {opportunity.status !== 'dead' && (
+                          {/* Not on won deals: marking one dead used to overwrite the win. */}
+                          {opportunity.status !== 'dead' &&
+                            opportunity.stage !== 'closed_won' &&
+                            opportunity.outcome_status !== 'closed_won' && (
                             <Tooltip>
                               <TooltipTrigger asChild>
                                 <Button
                                   variant="outline"
                                   size="icon"
+                                  aria-label="Mark as dead"
                                   className="text-[hsl(var(--toxic))] border-[hsl(var(--toxic))] hover:bg-[hsl(var(--toxic))]/10"
                                   onClick={() => setShowDeadDialog(true)}
                                 >

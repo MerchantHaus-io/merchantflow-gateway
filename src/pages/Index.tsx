@@ -349,6 +349,9 @@ const Index = () => {
         account_id: baseOpportunity.account_id,
         contact_id: baseOpportunity.contact_id,
         stage: NEW_DEAL_STAGE,
+        // The gateway twin: without this the column default ('processing')
+        // put it back in the processing lane on the next load.
+        service_type: 'gateway_only',
         status: 'active',
         referral_source: baseOpportunity.referral_source || null,
         username: baseOpportunity.username || null,

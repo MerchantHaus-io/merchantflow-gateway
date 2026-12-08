@@ -14,7 +14,7 @@ import { Building2, User, Briefcase, FileText, Activity, Pencil, X, Upload, Tras
 import { QuoteGeneratorDialog } from "./pricing/QuoteGeneratorDialog";
 import { Skeleton } from "@/components/ui/skeleton";
 import { supabase } from "@/integrations/supabase/client";
-import { cleanContactField, markDealDead } from "@/lib/dealWrites";
+import { cleanContactField, DealIsWonError, markDealDead } from "@/lib/dealWrites";
 import { syncAccountReferrerForOpportunity } from "@/lib/referrerAssignment";
 import { toast } from "sonner";
 import { confirmAutoEmail } from "@/components/EmailSendConfirm";
@@ -831,7 +831,7 @@ const OpportunityDetailModal = ({ opportunity, onClose, onUpdate, onMarkAsDead, 
       }, 2000);
     } catch (error) {
       console.error('Error marking as dead:', error);
-      toast.error("Failed to mark as dead");
+      toast.error(error instanceof DealIsWonError ? error.message : "Failed to mark as dead");
       setShowDeadDialog(false);
     }
   };
