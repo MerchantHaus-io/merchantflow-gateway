@@ -38,3 +38,21 @@ describe('filtered sequence selections', () => {
     await expect(deleteSequenceSelections(db, 'campaign-1', ['due-1'])).rejects.toThrow('Access denied');
   });
 });
+import { duplicatesToDelete, removeFromSequence, type SequenceRemoveClient } from './outreachSelection';
+describe('remove vs delete', () => {
+  const row = (id: string, email: string) => ({ e: { id }, c: { email } });
+  it('deletes only duplicate emails and keeps one copy', () => {
+    const all = [row('a1', 'A@x.com'), row('a2', 'a@x.com'), row('b1', 'b@x.com')];
+    expect(duplicatesToDelete(all, all)).toEqual(['a2']);
+    expect(duplicatesToDelete(all, [all[0]])).toEqual(['a1']);
+    expect(duplicatesToDelete(all, [all[2]])).toEqual([]);
+  });
+  it('remove cancels active/paused enrolments without deleting', async () => {
+    const calls: unknown[] = [];
+    const chain = { eq(...a: unknown[]) { calls.push(['eq', ...a]); return chain; }, in(...a: unknown[]) { calls.push(['in', ...a]); return chain; }, select() { return Promise.resolve({ data: [{ id: 'e1' }], error: null }); } };
+    const db: SequenceRemoveClient = { from() { return { update(v) { calls.push(['update', v]); return chain; } }; } };
+    expect(await removeFromSequence(db, 'c1', ['e1'])).toEqual(['e1']);
+    expect(calls).toContainEqual(['update', { status: 'cancelled' }]);
+    expect(calls).toContainEqual(['in', 'status', ['active', 'paused']]);
+  });
+});
