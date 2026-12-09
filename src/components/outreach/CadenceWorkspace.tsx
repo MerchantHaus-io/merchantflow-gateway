@@ -27,7 +27,7 @@ import { complianceFooterText } from '../../../supabase/functions/_shared/outrea
 import { isManualMessageId, type SyncPlan } from '../../../supabase/functions/_shared/outreach-sync';
 import { Link, useSearchParams } from 'react-router-dom';
 import { Mail, Phone, Linkedin, Upload, UserPlus, UserX, Trash2, Search, RefreshCw, ArrowRight, Pause, Play, Check, SkipForward, CalendarClock, Sparkles, ExternalLink, Send, Download, Square, AlertCircle, Ban, CheckCheck, Inbox } from 'lucide-react';
-import { guessMapping, previewCsv, readCsv, nextTouch, ctDate, ctInputToUtc, emailIssue, type CsvField } from '@/lib/outreachCadence';
+import { guessMapping, previewCsv, duplicateSummary, readCsv, nextTouch, ctDate, ctInputToUtc, emailIssue, type CsvField } from '@/lib/outreachCadence';
 import { toast } from 'sonner';
 import { buildSuppressedSet, chunkSuppressionLookups, isSuppressed, normalizeSuppressionEmail } from '@/lib/outreachSuppressionList';
 import { AlertDialogOverlay, AlertDialogPortal } from '@/components/ui/alert-dialog';
@@ -200,7 +200,14 @@ export function CadenceWorkspace({ campaignId, contacts, importFile, onImportFil
     } catch (e) { toast.error(e instanceof Error ? e.message : 'List research failed'); }
     finally { bulkAbort.current = null; setBulkStatus(''); await refresh(); }
   }
-  const preview = useMemo(() => csv ? previewCsv(csv.headers, csv.rows, mapping, [...contacts.map(c => c.email), ...importedEmails]) : null, [csv, mapping, contacts, importedEmails]);
+  // Tell the preview which stored contacts have a cadence: one with none is not in the list, and the
+  // skip message has to say so. Until enrollments load, assume enrolled so nothing is sent twice.
+  const enrolledContactIds = useMemo(() => dataQuery.data ? new Set(dataQuery.data.enrollments.map(e => e.contact_id)) : null, [dataQuery.data]);
+  const preview = useMemo(() => csv ? previewCsv(csv.headers, csv.rows, mapping, [
+    ...contacts.map(c => ({ email: c.email, status: c.status, enrolled: !enrolledContactIds || enrolledContactIds.has(c.id) })),
+    ...importedEmails.map(email => ({ email, enrolled: true })),
+  ]) : null, [csv, mapping, contacts, importedEmails, enrolledContactIds]);
+  const skippedSummary = preview ? duplicateSummary(preview.duplicates) : '';
   // Suppressed addresses are refused server-side too; this only keeps them out of the picker.
   // Prefix ['outreach-suppressions'] is shared with the suppression list page so one invalidate refreshes both.
   // Looks up only this campaign's contact emails (stored lowercase by CHECK), in chunks, so the
@@ -239,21 +246,24 @@ export function CadenceWorkspace({ campaignId, contacts, importFile, onImportFil
   }
   async function importContacts() {
     if (!preview || busy || (preview.warnings.length && !defaultReviewed)) return;
-    setBusy(true); const report: string[] = []; const imported: string[] = []; let count = 0;
+    setBusy(true); const report: string[] = []; const failures: string[] = []; const imported: string[] = []; let count = 0;
     let processed = 0;
     // Serial bounded batches preserve per-row results; retries never silently send contact emails.
     for (const row of preview.accepted) {
       setProgress(`Processing ${++processed} of ${preview.accepted.length}`);
       const owner = row.assignee ? team.find(m => m.email.toLowerCase() === row.assignee.toLowerCase() || m.name.toLowerCase() === row.assignee.toLowerCase())?.user_id : assignee;
-      if (!owner) { report.push(`${row.email}: unknown assignee`); continue; }
+      if (!owner) { failures.push(`${row.email}: not imported — assignee “${row.assignee}” is not on the team`); continue; }
       try {
         const result = await execute({ action: 'enroll', campaign_id: campaignId, assigned_user_id: owner, start_on: startOn, timezone: row.timezone || timezone, website: row.website, linkedin: row.linkedin, import_data: row, contact: { email: row.email, first_name: row.first_name, last_name: row.last_name, company: row.company, phone: row.phone } });
         imported.push(row.email); if (result.existing) report.push(`${row.email}: already enrolled`); else count++;
-      } catch (e) { report.push(`${row.email}: ${e instanceof Error ? e.message : 'Failed'}`); }
+      } catch (e) { failures.push(`${row.email}: not imported — ${e instanceof Error ? e.message : 'the server refused the enrolment'}`); }
     }
-    setImportReport([`${count} enrolled; ${report.length + preview.issues.length} skipped`, ...preview.issues, ...report]);
+    // Failures lead the report: they are the rows that need action, and they must not read as "skipped".
+    const totals = [`${count} enrolled`, report.length && `${report.length} already enrolled`, failures.length && `${failures.length} failed`, preview.issues.length && `${preview.issues.length} skipped in review`].filter(Boolean).join('; ');
+    setImportReport([totals, ...failures, ...report, ...preview.issues]);
     setImportedEmails(previous => [...previous, ...imported]);
-    try { await refresh(); setFilter('all'); if (count) toast.success(`${count} contacts enrolled`); else toast.info('No new contacts enrolled — review the import results'); }
+    if (failures.length) toast.error(`${failures.length} contact${failures.length === 1 ? '' : 's'} could not be imported — see the import results`, { description: failures[0] });
+    try { await refresh(); setFilter('all'); if (count) toast.success(`${count} contacts enrolled`); else if (!failures.length) toast.info('No new contacts enrolled — review the import results'); }
     catch { toast.error('Contacts saved; refresh the list to see the latest results'); }
     finally { setBusy(false); setProgress(''); }
   }
@@ -396,9 +406,10 @@ export function CadenceWorkspace({ campaignId, contacts, importFile, onImportFil
       <Button onClick={enroll} loading={busy} disabled={!assignee || !startOn || (existing === 'new' && !form.email) || newEmailSuppressed || newEmailChecking}>Enrol in 12-touch cadence</Button>
     </DialogContent></Dialog>
     <Dialog open={!!csv} onOpenChange={v => { if (!busy && !v) setCsv(null); }}><DialogContent className="sm:max-w-4xl max-h-[90dvh] overflow-y-auto [overflow-wrap:anywhere]" onEscapeKeyDown={e => { if (busy) e.preventDefault(); }} onPointerDownOutside={e => { if (busy) e.preventDefault(); }}><DialogHeader><DialogTitle>CSV import review</DialogTitle><DialogDescription>{csv?.rows.length} rows · {preview?.accepted.length} ready · {preview?.issues.length} skipped</DialogDescription></DialogHeader>
-      {csv && <CsvContactReview headers={csv.headers} mapping={mapping} onMapping={value => { setMapping(value); setDefaultReviewed(false); }} contacts={preview?.accepted || []} busy={busy} />}
+      {csv && <CsvContactReview headers={csv.headers} mapping={mapping} onMapping={value => { setMapping(value); setDefaultReviewed(false); }} contacts={preview?.accepted || []} busy={busy} emptyMessage={preview?.issues.length ? 'No contacts left to import — every row was skipped. The reasons are listed below.' : undefined} />}
       <fieldset disabled={busy} className="grid min-w-0 gap-3 sm:grid-cols-3"><div className="min-w-0"><Label>Default assignee</Label><TeamSelect team={team} value={assignee} onChange={setAssignee} /></div><div className="min-w-0"><Label htmlFor="csv-start">Start date · Cape Town</Label><Input id="csv-start" type="date" value={startOn} onChange={e => setStartOn(e.target.value)} /></div><div className="min-w-0"><Label>Default timezone</Label><Select disabled={busy} value={timezone} onValueChange={value => { setTimezone(value); setDefaultReviewed(false); }}><SelectTrigger aria-label="Default contact timezone"><SelectValue /></SelectTrigger><SelectContent>{['America/New_York', 'America/Chicago', 'America/Denver', 'America/Los_Angeles'].map(z => <SelectItem key={z} value={z}>{z.split('/')[1]}</SelectItem>)}</SelectContent></Select></div></fieldset>
       {!!preview?.warnings.length && <div className="space-y-2 border-y border-border py-3"><div className="max-h-28 overflow-auto text-sm text-muted-foreground">{preview.warnings.map(w => <p key={w}>{w}</p>)}</div><div className="flex items-start gap-2"><Checkbox id="csv-default-reviewed" disabled={busy} checked={defaultReviewed} onCheckedChange={v => setDefaultReviewed(v === true)} /><Label htmlFor="csv-default-reviewed">Use {timezone} for these contacts</Label></div></div>}
+      {!importReport.length && !!skippedSummary && <p role="status" className="text-sm text-muted-foreground">{skippedSummary}</p>}
       {!!(importReport.length || preview?.issues.length) && <div role="status" className="text-xs text-muted-foreground max-h-28 overflow-auto">{(importReport.length ? importReport : preview?.issues || []).map((r, i) => <p key={i}>{r}</p>)}</div>}
       {progress && <p role="status" className="text-sm text-muted-foreground">{progress}</p>}
       <div className="flex flex-wrap justify-end gap-2"><Button variant="outline" disabled={busy} onClick={() => setCsv(null)}>Done</Button><Button loading={busy} disabled={busy || !preview?.accepted.length || !assignee || !startOn || (!!preview?.warnings.length && !defaultReviewed)} onClick={importContacts}><Upload className="h-4 w-4" />Import and enrol {preview?.accepted.length || 0}</Button></div>

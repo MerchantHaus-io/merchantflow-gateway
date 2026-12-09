@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { readCsv, guessMapping, previewCsv, nextTouch, ctInputToUtc } from './outreachCadence';
+import { readCsv, guessMapping, previewCsv, duplicateSummary, nextTouch, ctInputToUtc } from './outreachCadence';
 import { emailIssue, canSend, publicHttps, outreachWindow, citationUrl, withoutCitations, manualOutcomeIssue } from '../../supabase/functions/_shared/outreach-policy';
 describe('twelve-touch execution rules', () => {
   it('preserves quoted commas, multiline fields, escaped quotes and BOM in uploaded CSV', () => {
@@ -47,5 +47,34 @@ describe('touch 1 is a logged connection request', () => {
   it('shows a readable label in the activity timeline', async () => {
     const { outcomeLabel } = await import('./outreachActivity');
     expect(outcomeLabel('connection_requested')).toBe('Connection request sent');
+  });
+});
+describe('CSV duplicates say where the duplicate is', () => {
+  const csv = readCsv('Company,First_Name,Last_Name,Email\nOsprey,Tom,R,tom@ospreypacks.com\nBurkett,Jameel,B,jameel.burkett@burkett.com\nNew,Ann,A,ann@new.example\nNew,Ann,A,ANN@new.example\nLive,Liv,L,liv@live.example');
+  const existing = [
+    { email: 'tom@ospreypacks.com', status: 'disqualified', enrolled: false },
+    { email: 'jameel.burkett@burkett.com', status: 'pending', enrolled: false },
+    { email: 'liv@live.example', status: 'cadence_active', enrolled: true },
+  ];
+  const result = previewCsv(csv.headers, csv.rows, guessMapping(csv.headers), existing);
+  it('names a disqualified contact with no cadence as hidden from the list, not a bare duplicate', () => {
+    expect(result.issues.find(i => i.startsWith('Row 2:'))).toMatch(/already in this sequence as disqualified .*not shown in the list/);
+  });
+  it('lets a stored contact with no cadence and an enrolable status through, so the server can reuse and enrol it', () => {
+    expect(result.accepted.map(c => c.email)).toEqual(['jameel.burkett@burkett.com', 'ann@new.example']);
+  });
+  it('distinguishes a repeat within the file from an existing enrolment', () => {
+    expect(result.issues.find(i => i.startsWith('Row 5:'))).toMatch(/repeated in this file \(first on row 4\)/);
+    expect(result.issues.find(i => i.startsWith('Row 6:'))).toMatch(/already enrolled in this sequence/);
+    expect(result.duplicates).toEqual({ in_file: 1, enrolled: 1, hidden: 1 });
+    expect(duplicateSummary(result.duplicates)).toMatch(/1 already enrolled.*1 already in this sequence with no active cadence.*1 repeated within this file/);
+  });
+  it('an enrolled copy of an address wins over an orphaned one', () => {
+    const r = previewCsv(csv.headers, csv.rows.slice(0, 1), guessMapping(csv.headers), [existing[0], { email: 'TOM@ospreypacks.com', enrolled: true }]);
+    expect(r.issues[0]).toMatch(/already enrolled/);
+  });
+  it('bare email strings are still treated as enrolled', () => {
+    expect(previewCsv(csv.headers, csv.rows.slice(4), guessMapping(csv.headers), ['liv@live.example']).duplicates.enrolled).toBe(1);
+    expect(duplicateSummary({ in_file: 0, enrolled: 0, hidden: 0 })).toBe('');
   });
 });
