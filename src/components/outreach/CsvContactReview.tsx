@@ -13,8 +13,10 @@ const groups: { title: string; fields: CsvField[] }[] = [
   { title: 'Business & source context', fields: ['industry', 'sub_industry', 'employee_count', 'employee_range', 'reported_turnover', 'estimated_online_turnover', 'payment_providers', 'website_technology', 'company_description', 'email_quality', 'source_company_id', 'source_contact_id'] },
   { title: 'Assignment & timezone', fields: ['timezone', 'assignee'] },
 ];
-export function CsvContactReview({ headers, mapping, onMapping, contacts, busy }: {
+export function CsvContactReview({ headers, mapping, onMapping, contacts, busy, emptyMessage }: {
   headers: string[]; mapping: Record<CsvField, string>; onMapping: (mapping: Record<CsvField, string>) => void; contacts: CsvContact[]; busy: boolean;
+  /** Shown instead of the mapping hint when rows parsed but were all skipped (e.g. already in the sequence). */
+  emptyMessage?: string;
 }) {
   const [page, setPage] = useState(0);
   const maxPage = Math.max(0, Math.ceil(contacts.length / 10) - 1);
@@ -42,7 +44,7 @@ export function CsvContactReview({ headers, mapping, onMapping, contacts, busy }
           {(['direct_phone', 'mobile_phone', 'contact_phone_numbers', 'company_primary_phone', 'company_phone_numbers', 'website', 'linkedin', 'job_title', 'timezone', 'assignee', 'industry', 'sub_industry', 'employee_count', 'employee_range', 'reported_turnover', 'estimated_online_turnover', 'payment_providers', 'website_technology', 'company_description', 'email_quality', 'source_company_id', 'source_contact_id'] as CsvField[]).filter(f => row[f]).map(f => <div key={f} className={f === 'company_description' ? 'sm:col-span-2' : ''}><dt className="text-xs text-muted-foreground">{IMPORT_FIELDS[f][0]}</dt><dd className="break-words [overflow-wrap:anywhere]">{row[f]}</dd></div>)}
         </dl></AccordionContent>
       </AccordionItem>)}</Accordion>
-      {!contacts.length && <p className="py-4 text-sm text-muted-foreground">No valid contacts in the current mapping.</p>}
+      {!contacts.length && <p className="py-4 text-sm text-muted-foreground">{emptyMessage || 'No valid contacts in the current mapping.'}</p>}
     </div>
   </div>;
 }
