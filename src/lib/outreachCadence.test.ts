@@ -58,7 +58,7 @@ describe('CSV duplicates say where the duplicate is', () => {
   ];
   const result = previewCsv(csv.headers, csv.rows, guessMapping(csv.headers), existing);
   it('names a disqualified contact with no cadence as hidden from the list, not a bare duplicate', () => {
-    expect(result.issues.find(i => i.startsWith('Row 2:'))).toMatch(/already in this sequence as disqualified .*not shown in the list/);
+    expect(result.issues.find(i => i.startsWith('Row 2:'))).toMatch(/already in this sequence as disqualified .*not shown in the list .*Re-enrol flagged leads/);
   });
   it('lets a stored contact with no cadence and an enrolable status through, so the server can reuse and enrol it', () => {
     expect(result.accepted.map(c => c.email)).toEqual(['jameel.burkett@burkett.com', 'ann@new.example']);
@@ -66,8 +66,8 @@ describe('CSV duplicates say where the duplicate is', () => {
   it('distinguishes a repeat within the file from an existing enrolment', () => {
     expect(result.issues.find(i => i.startsWith('Row 5:'))).toMatch(/repeated in this file \(first on row 4\)/);
     expect(result.issues.find(i => i.startsWith('Row 6:'))).toMatch(/already enrolled in this sequence/);
-    expect(result.duplicates).toEqual({ in_file: 1, enrolled: 1, hidden: 1 });
-    expect(duplicateSummary(result.duplicates)).toMatch(/1 already enrolled.*1 already in this sequence with no active cadence.*1 repeated within this file/);
+    expect(result.duplicates).toEqual({ in_file: 1, enrolled: 1, hidden: 0, flagged: 1 });
+    expect(duplicateSummary(result.duplicates)).toMatch(/1 already enrolled.*1 flagged as disqualified.*1 repeated within this file/);
   });
   it('an enrolled copy of an address wins over an orphaned one', () => {
     const r = previewCsv(csv.headers, csv.rows.slice(0, 1), guessMapping(csv.headers), [existing[0], { email: 'TOM@ospreypacks.com', enrolled: true }]);
@@ -75,6 +75,19 @@ describe('CSV duplicates say where the duplicate is', () => {
   });
   it('bare email strings are still treated as enrolled', () => {
     expect(previewCsv(csv.headers, csv.rows.slice(4), guessMapping(csv.headers), ['liv@live.example']).duplicates.enrolled).toBe(1);
-    expect(duplicateSummary({ in_file: 0, enrolled: 0, hidden: 0 })).toBe('');
+    expect(duplicateSummary({ in_file: 0, enrolled: 0, hidden: 0, flagged: 0 })).toBe('');
+  });
+  it('re-enrols flagged (disqualified) leads only when asked, and reports them', () => {
+    const r = previewCsv(csv.headers, csv.rows, guessMapping(csv.headers), existing, { reenrolFlagged: true });
+    expect(r.accepted.map(c => c.email)).toEqual(['tom@ospreypacks.com', 'jameel.burkett@burkett.com', 'ann@new.example']);
+    expect(r.reenrol).toEqual(['tom@ospreypacks.com']);
+    expect(duplicateSummary(r.duplicates, r.reenrol.length)).not.toMatch(/flagged/);
+  });
+  it('never offers to re-enrol replied, opted-out, bounced or converted contacts', () => {
+    for (const status of ['replied', 'opted_out', 'bounced', 'converted']) {
+      const r = previewCsv(csv.headers, csv.rows.slice(0, 1), guessMapping(csv.headers), [{ email: 'tom@ospreypacks.com', status, enrolled: false }], { reenrolFlagged: true });
+      expect(r.accepted).toEqual([]); expect(r.duplicates).toMatchObject({ hidden: 1, flagged: 0 });
+      expect(r.issues[0]).toMatch(/cannot be enrolled again/);
+    }
   });
 });

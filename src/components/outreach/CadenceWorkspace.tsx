@@ -82,6 +82,8 @@ export function CadenceWorkspace({ campaignId, contacts, importFile, onImportFil
   const [defaultReviewed, setDefaultReviewed] = useState(false);
   const [progress, setProgress] = useState('');
   const [importedEmails, setImportedEmails] = useState<string[]>([]);
+  // Opt-in per upload: re-enrol leads a rep disqualified. Never carried over to the next file.
+  const [reenrolFlagged, setReenrolFlagged] = useState(false);
   const [view, setView] = useState<View>('contacts');
   const [queueScope, setQueueScope] = useState<QueueScope>('mine'); const [queueChannel, setQueueChannel] = useState<QueueChannelFilter>('all');
   const [clock, setClock] = useState(() => Date.now());
@@ -120,7 +122,7 @@ export function CadenceWorkspace({ campaignId, contacts, importFile, onImportFil
       try {
         if (importFile.size > 2 * 1024 * 1024) throw new Error('CSV must be smaller than 2 MB');
         const parsed = readCsv(await importFile.text());
-        if (active) { setCsv(parsed); setMapping(guessMapping(parsed.headers)); setImportReport([]); setDefaultReviewed(false); setImportedEmails([]); }
+        if (active) { setCsv(parsed); setMapping(guessMapping(parsed.headers)); setImportReport([]); setDefaultReviewed(false); setImportedEmails([]); setReenrolFlagged(false); }
       } catch (e) { if (active) toast.error(e instanceof Error ? e.message : 'CSV could not be read'); }
       finally { if (active) onImportFileRead?.(null); }
     })();
@@ -206,8 +208,8 @@ export function CadenceWorkspace({ campaignId, contacts, importFile, onImportFil
   const preview = useMemo(() => csv ? previewCsv(csv.headers, csv.rows, mapping, [
     ...contacts.map(c => ({ email: c.email, status: c.status, enrolled: !enrolledContactIds || enrolledContactIds.has(c.id) })),
     ...importedEmails.map(email => ({ email, enrolled: true })),
-  ]) : null, [csv, mapping, contacts, importedEmails, enrolledContactIds]);
-  const skippedSummary = preview ? duplicateSummary(preview.duplicates) : '';
+  ], { reenrolFlagged }) : null, [csv, mapping, contacts, importedEmails, enrolledContactIds, reenrolFlagged]);
+  const skippedSummary = preview ? duplicateSummary(preview.duplicates, preview.reenrol.length) : '';
   // Suppressed addresses are refused server-side too; this only keeps them out of the picker.
   // Prefix ['outreach-suppressions'] is shared with the suppression list page so one invalidate refreshes both.
   // Looks up only this campaign's contact emails (stored lowercase by CHECK), in chunks, so the
@@ -246,7 +248,8 @@ export function CadenceWorkspace({ campaignId, contacts, importFile, onImportFil
   }
   async function importContacts() {
     if (!preview || busy || (preview.warnings.length && !defaultReviewed)) return;
-    setBusy(true); const report: string[] = []; const failures: string[] = []; const imported: string[] = []; let count = 0;
+    setBusy(true); const report: string[] = []; const failures: string[] = []; const imported: string[] = []; let count = 0; let reenrolled = 0;
+    const reenrolSet = new Set(preview.reenrol);
     let processed = 0;
     // Serial bounded batches preserve per-row results; retries never silently send contact emails.
     for (const row of preview.accepted) {
@@ -255,11 +258,11 @@ export function CadenceWorkspace({ campaignId, contacts, importFile, onImportFil
       if (!owner) { failures.push(`${row.email}: not imported — assignee “${row.assignee}” is not on the team`); continue; }
       try {
         const result = await execute({ action: 'enroll', campaign_id: campaignId, assigned_user_id: owner, start_on: startOn, timezone: row.timezone || timezone, website: row.website, linkedin: row.linkedin, import_data: row, contact: { email: row.email, first_name: row.first_name, last_name: row.last_name, company: row.company, phone: row.phone } });
-        imported.push(row.email); if (result.existing) report.push(`${row.email}: already enrolled`); else count++;
+        imported.push(row.email); if (result.existing) report.push(`${row.email}: already enrolled`); else { count++; if (reenrolSet.has(row.email)) reenrolled++; }
       } catch (e) { failures.push(`${row.email}: not imported — ${e instanceof Error ? e.message : 'the server refused the enrolment'}`); }
     }
     // Failures lead the report: they are the rows that need action, and they must not read as "skipped".
-    const totals = [`${count} enrolled`, report.length && `${report.length} already enrolled`, failures.length && `${failures.length} failed`, preview.issues.length && `${preview.issues.length} skipped in review`].filter(Boolean).join('; ');
+    const totals = [`${count} enrolled${reenrolled ? ` (${reenrolled} flagged lead${reenrolled === 1 ? '' : 's'} re-enrolled)` : ''}`, report.length && `${report.length} already enrolled`, failures.length && `${failures.length} failed`, preview.issues.length && `${preview.issues.length} skipped in review`].filter(Boolean).join('; ');
     setImportReport([totals, ...failures, ...report, ...preview.issues]);
     setImportedEmails(previous => [...previous, ...imported]);
     if (failures.length) toast.error(`${failures.length} contact${failures.length === 1 ? '' : 's'} could not be imported — see the import results`, { description: failures[0] });
@@ -339,7 +342,7 @@ export function CadenceWorkspace({ campaignId, contacts, importFile, onImportFil
       <Button variant="outline" onClick={() => { setImportReport([]); upload.current?.click(); }}><Upload className="h-4 w-4" />Upload CSV</Button>
       <input ref={upload} type="file" accept=".csv,text/csv" className="hidden" aria-label="Upload cadence CSV" onChange={async e => {
         const file = e.target.files?.[0]; if (!file) return;
-        try { if (file.size > 2 * 1024 * 1024) throw new Error('CSV must be smaller than 2 MB'); const parsed = readCsv(await file.text()); setCsv(parsed); setMapping(guessMapping(parsed.headers)); setDefaultReviewed(false); setImportedEmails([]); } catch (e) { toast.error(e instanceof Error ? e.message : 'CSV could not be read'); }
+        try { if (file.size > 2 * 1024 * 1024) throw new Error('CSV must be smaller than 2 MB'); const parsed = readCsv(await file.text()); setCsv(parsed); setMapping(guessMapping(parsed.headers)); setDefaultReviewed(false); setImportedEmails([]); setReenrolFlagged(false); } catch (e) { toast.error(e instanceof Error ? e.message : 'CSV could not be read'); }
         if (upload.current) upload.current.value = '';
       }} />
     </div>
@@ -409,6 +412,7 @@ export function CadenceWorkspace({ campaignId, contacts, importFile, onImportFil
       {csv && <CsvContactReview headers={csv.headers} mapping={mapping} onMapping={value => { setMapping(value); setDefaultReviewed(false); }} contacts={preview?.accepted || []} busy={busy} emptyMessage={preview?.issues.length ? 'No contacts left to import — every row was skipped. The reasons are listed below.' : undefined} />}
       <fieldset disabled={busy} className="grid min-w-0 gap-3 sm:grid-cols-3"><div className="min-w-0"><Label>Default assignee</Label><TeamSelect team={team} value={assignee} onChange={setAssignee} /></div><div className="min-w-0"><Label htmlFor="csv-start">Start date · Cape Town</Label><Input id="csv-start" type="date" value={startOn} onChange={e => setStartOn(e.target.value)} /></div><div className="min-w-0"><Label>Default timezone</Label><Select disabled={busy} value={timezone} onValueChange={value => { setTimezone(value); setDefaultReviewed(false); }}><SelectTrigger aria-label="Default contact timezone"><SelectValue /></SelectTrigger><SelectContent>{['America/New_York', 'America/Chicago', 'America/Denver', 'America/Los_Angeles'].map(z => <SelectItem key={z} value={z}>{z.split('/')[1]}</SelectItem>)}</SelectContent></Select></div></fieldset>
       {!!preview?.warnings.length && <div className="space-y-2 border-y border-border py-3"><div className="max-h-28 overflow-auto text-sm text-muted-foreground">{preview.warnings.map(w => <p key={w}>{w}</p>)}</div><div className="flex items-start gap-2"><Checkbox id="csv-default-reviewed" disabled={busy} checked={defaultReviewed} onCheckedChange={v => setDefaultReviewed(v === true)} /><Label htmlFor="csv-default-reviewed">Use {timezone} for these contacts</Label></div></div>}
+      {!importReport.length && !!preview?.duplicates.flagged && <div className="flex items-start gap-2 rounded-md border border-border p-3"><Checkbox id="csv-reenrol-flagged" disabled={busy} checked={reenrolFlagged} onCheckedChange={v => setReenrolFlagged(v === true)} /><div className="space-y-1"><Label htmlFor="csv-reenrol-flagged">Re-enrol flagged leads ({preview.duplicates.flagged})</Label><p className="text-xs text-muted-foreground">These contacts were disqualified in this sequence and have no active cadence. Re-enrolling clears the flag and starts a new 12-touch cadence. Opted-out, bounced, replied and converted contacts are never re-enrolled.</p></div></div>}
       {!importReport.length && !!skippedSummary && <p role="status" className="text-sm text-muted-foreground">{skippedSummary}</p>}
       {!!(importReport.length || preview?.issues.length) && <div role="status" className="text-xs text-muted-foreground max-h-28 overflow-auto">{(importReport.length ? importReport : preview?.issues || []).map((r, i) => <p key={i}>{r}</p>)}</div>}
       {progress && <p role="status" className="text-sm text-muted-foreground">{progress}</p>}

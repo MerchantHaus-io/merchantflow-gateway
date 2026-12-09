@@ -27,8 +27,15 @@ export const NOT_ENROLABLE = ['replied', 'opted_out', 'bounced', 'converted', 'd
  * enrollment — it is then absent from the cadence list, which is built from enrollments.
  */
 export type ExistingContact = { email: string; status?: string | null; enrolled: boolean };
-export type DuplicateKind = 'in_file' | 'enrolled' | 'hidden';
-export function previewCsv(headers: string[], rows: string[][], map: Record<CsvField, string>, existing: (string | ExistingContact)[]) {
+export type DuplicateKind = 'in_file' | 'enrolled' | 'hidden' | 'flagged';
+/**
+ * Statuses a rep set that the import may override on request. Disqualified is a rep's call, and the
+ * enrolment trigger resets the contact to cadence_active. Replied, bounced, converted and opted-out
+ * are refused by outreach_validate_enrollment, so they are never offered.
+ */
+export const REENROLABLE = ['disqualified'] as const;
+export type PreviewOptions = { reenrolFlagged?: boolean };
+export function previewCsv(headers: string[], rows: string[][], map: Record<CsvField, string>, existing: (string | ExistingContact)[], options: PreviewOptions = {}) {
   const known = new Map<string, ExistingContact>();
   for (const e of existing) {
     const entry = typeof e === 'string' ? { email: e, enrolled: true } : e;
@@ -41,7 +48,9 @@ export function previewCsv(headers: string[], rows: string[][], map: Record<CsvF
   const accepted: CsvContact[] = [];
   const issues: string[] = [];
   const warnings: string[] = [];
-  const duplicates: Record<DuplicateKind, number> = { in_file: 0, enrolled: 0, hidden: 0 };
+  const duplicates: Record<DuplicateKind, number> = { in_file: 0, enrolled: 0, hidden: 0, flagged: 0 };
+  /** Emails accepted only because the reviewer chose to re-enrol flagged leads. */
+  const reenrol: string[] = [];
   const tami = headers.includes('TAMI Contact Id') || headers.includes('Contact Email Address');
   rows.forEach((row, i) => {
     const raw = Object.fromEntries(CSV_FIELDS.map(f => [f, row[headers.indexOf(map[f])] || '']));
@@ -55,10 +64,16 @@ export function previewCsv(headers: string[], rows: string[][], map: Record<CsvF
     if (earlier !== undefined) { duplicates.in_file++; issues.push(`Row ${i + 2}: ${contact.email} is repeated in this file (first on row ${earlier})`); return; }
     const stored = known.get(contact.email);
     if (stored?.enrolled) { duplicates.enrolled++; issues.push(`Row ${i + 2}: ${contact.email} is already enrolled in this sequence`); return; }
-    if (stored && NOT_ENROLABLE.includes((stored.status || '') as typeof NOT_ENROLABLE[number])) {
+    const flagged = !!stored && REENROLABLE.includes((stored.status || '') as typeof REENROLABLE[number]);
+    if (flagged) duplicates.flagged++;
+    if (flagged && options.reenrolFlagged) reenrol.push(contact.email);
+    else if (flagged) {
+      issues.push(`Row ${i + 2}: ${contact.email} is already in this sequence as ${(stored.status || '').replace(/_/g, ' ')} with no active cadence, so it is not shown in the list — choose “Re-enrol flagged leads” to start a new cadence`);
+      return;
+    } else if (stored && NOT_ENROLABLE.includes((stored.status || '') as typeof NOT_ENROLABLE[number])) {
       // Stored for this sequence but with no cadence, so it is not in the list — say so, or it reads as a phantom duplicate.
       duplicates.hidden++;
-      issues.push(`Row ${i + 2}: ${contact.email} is already in this sequence as ${(stored.status || '').replace(/_/g, ' ')} with no active cadence, so it is not shown in the list`);
+      issues.push(`Row ${i + 2}: ${contact.email} is already in this sequence as ${(stored.status || '').replace(/_/g, ' ')}, which cannot be enrolled again; it has no cadence, so it is not shown in the list`);
       return;
     }
     // A stored contact with no cadence and an enrolable status falls through: the server reuses that row and enrols it.
@@ -67,13 +82,15 @@ export function previewCsv(headers: string[], rows: string[][], map: Record<CsvF
     else contact.timezone = zone;
     firstRow.set(contact.email, i + 2); accepted.push(contact);
   });
-  return { accepted, issues, warnings, duplicates };
+  return { accepted, issues, warnings, duplicates, reenrol };
 }
 /** One line explaining why rows were skipped as duplicates, or '' when none were. */
-export function duplicateSummary(d: Record<DuplicateKind, number>): string {
+export function duplicateSummary(d: Record<DuplicateKind, number>, reenrolling = 0): string {
+  const flaggedSkipped = d.flagged - reenrolling;
   const parts = [
     d.enrolled && `${d.enrolled} already enrolled in this sequence`,
-    d.hidden && `${d.hidden} already in this sequence with no active cadence (disqualified or finished, so not shown in the list)`,
+    flaggedSkipped > 0 && `${flaggedSkipped} flagged as disqualified with no active cadence (not shown in the list)`,
+    d.hidden && `${d.hidden} already in this sequence as replied, opted out, bounced or converted, which cannot be enrolled`,
     d.in_file && `${d.in_file} repeated within this file`,
   ].filter(Boolean);
   return parts.length ? `Skipped as duplicates: ${parts.join('; ')}.` : '';
